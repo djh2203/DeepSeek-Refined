@@ -6,7 +6,9 @@
 // @author       djh2203
 // @match        https://chat.deepseek.com/*
 // @icon         https://www.deepseek.com/favicon.ico
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      q1.qlogo.cn
+// @connect      q.qlogo.cn
 // @downloadURL https://update.greasyfork.org/scripts/585012/DeepSeek-Refined.user.js
 // @updateURL https://update.greasyfork.org/scripts/585012/DeepSeek-Refined.meta.js
 // ==/UserScript==
@@ -377,6 +379,9 @@
                    在自定义底色上就会露出一条条黑条 */
                 --dsw-specific-sidebar-fill: ${L.bg};
 
+                /* 给背景图透明层用：保留主题底色，供浅色模式做半透明侧边栏 */
+                --dsr-theme-bg: ${L.bg};
+
                 /* 浅色模式纯色背景 */
                 background-color: ${L.bg};
             }
@@ -411,6 +416,9 @@
 
                 /* 同步侧边栏填充色（含日期标签 box-shadow、日期行右侧“更多”按钮底色、底部渐隐） */
                 --dsw-specific-sidebar-fill: ${D.bg};
+
+                /* 给背景图透明层用 */
+                --dsr-theme-bg: ${D.bg};
             }
             /* 侧边栏背景与页面背景一致 */
             .b8812f16 {
@@ -1142,7 +1150,7 @@
 
         // ---------- 替换逻辑 ----------
         // 需要排除的区域：脚本自身 UI、输入框、代码/脚本、可编辑区。一次 closest 走完，不必分离多次
-        const EXCLUDE_SELECTOR = '.dsr-replacer, .dsr-theme-picker, .ds-copy-toast, script, style, noscript, textarea, input, select, option, [contenteditable="true"]';
+        const EXCLUDE_SELECTOR = '.dsr-replacer, .dsr-theme-picker, .dsr-acct-rows, .ds-copy-toast, [data-dsr-pf-name], script, style, noscript, textarea, input, select, option, [contenteditable="true"]';
 
         function isExcluded(el) {
             if (!el) return true;
@@ -1274,11 +1282,12 @@
                 width: 36px; height: 36px; border-radius: 50%;
                 border: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12));
                 background: var(--dsw-alias-bg-layer-3, #ffffff);
-                color: var(--dsw-alias-brand-primary, #793f82);
+                color: #000;
                 cursor: pointer; display: flex; align-items: center; justify-content: center;
                 box-shadow: 0 2px 10px rgba(0,0,0,.2);
                 z-index: 2147483000; transition: transform .15s ease;
             }
+            body[data-ds-dark-theme] .dsr-replacer-btn { color: #fff; }
             .dsr-replacer-btn:hover { transform: scale(1.08); }
             .dsr-replacer-btn svg { width: 18px; height: 18px; }
             .dsr-replacer-panel {
@@ -1728,6 +1737,7 @@
             position: 'center center', // 九宫格位置
             flipX: false,
             flipY: false,
+            hidden: false,             // true = 保留图片但关闭页面背景显示
         };
 
         // 任何要拼进 CSS 的值都必须走白名单，绝不能把 localStorage 里的任意字符串直接塞进样式
@@ -1784,6 +1794,7 @@
                 position: pickEnum(obj.position, POSITION_VALUES, BG_CFG_DEFAULT.position),
                 flipX: toBool(obj.flipX),
                 flipY: toBool(obj.flipY),
+                hidden: toBool(obj.hidden),
             };
         }
 
@@ -1916,7 +1927,7 @@
             const blur = clampNumber(cfg.blur, 0, 30, 0);
             const opacity = clampNumber(cfg.opacity, 0, 100, 100) / 100;
             const spread = blur > 0 ? Math.ceil(blur * 2 + 6) : 0; // 模糊向外扩散，层要外扩
-            const has = !!bgImageUrl;
+            const has = !!bgImageUrl && !cfg.hidden;
             const fit = pickEnum(cfg.fit, FIT_VALUES, 'cover');
             const position = pickEnum(cfg.position, POSITION_VALUES, 'center center');
 
@@ -1938,6 +1949,84 @@
                 --dsw-alias-bg-base: transparent;
                 --dsw-alias-bg-layer-1: transparent;
                 --dsw-specific-sidebar-fill: transparent;
+            }
+            /* 侧边栏容器/滚动区透明，避免折叠栏、历史骨架露出主题底色 */
+            ._6ffc3c9,
+            .dc04ec1d ._6ffc3c9,
+            .dc04ec1d,
+            .dc04ec1d .b8812f16,
+            body[data-ds-dark-theme] .dc04ec1d .b8812f16,
+            .dc04ec1d ._3586175,
+            .dc04ec1d ._6d215eb,
+            .dc04ec1d .ds-scroll-area,
+            .dc04ec1d .ds-scroll-area__content,
+            .dc04ec1d .ds-scroll-area__gutters {
+                background: transparent !important;
+                background-color: transparent !important;
+            }
+            ._6ffc3c9,
+            .dc04ec1d ._6ffc3c9,
+            .dc04ec1d,
+            .dc04ec1d .b8812f16,
+            .dc04ec1d ._3586175,
+            .dc04ec1d ._6d215eb,
+            .dc04ec1d .ds-scroll-area,
+            .dc04ec1d .ds-scroll-area__content,
+            .dc04ec1d .ds-scroll-area__gutters {
+                --dsw-specific-sidebar-fill: transparent !important;
+            }
+            /* 聊天输入框中间透明，仅保留原边框 */
+            ._77cefa5 {
+                background: transparent !important;
+                background-color: transparent !important;
+                -webkit-backdrop-filter: none;
+                backdrop-filter: none;
+            }
+            /* 开启新对话按钮透明，保留胶囊轮廓/高光 */
+            ._5a8ac7a {
+                background: transparent !important;
+                background-color: transparent !important;
+            }
+            /* 浅色模式保留主题底色，避免透明侧边栏被背景图洗白、文字发灰 */
+            body:not([data-ds-dark-theme]) ._6ffc3c9,
+            body:not([data-ds-dark-theme]) .dc04ec1d ._6ffc3c9,
+            body:not([data-ds-dark-theme]) .dc04ec1d,
+            body:not([data-ds-dark-theme]) .dc04ec1d .b8812f16,
+            body:not([data-ds-dark-theme]) .dc04ec1d ._3586175,
+            body:not([data-ds-dark-theme]) .dc04ec1d ._6d215eb,
+            body:not([data-ds-dark-theme]) .dc04ec1d .ds-scroll-area,
+            body:not([data-ds-dark-theme]) .dc04ec1d .ds-scroll-area__content,
+            body:not([data-ds-dark-theme]) .dc04ec1d .ds-scroll-area__gutters {
+                background: color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 72%, transparent) !important;
+                background-color: color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 72%, transparent) !important;
+                --dsw-specific-sidebar-fill: color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 72%, transparent) !important;
+                -webkit-backdrop-filter: blur(10px);
+                backdrop-filter: blur(10px);
+            }
+            body:not([data-ds-dark-theme]) ._5a8ac7a {
+                background: color-mix(in srgb, var(--dsw-alias-button-elevated-fill, #ffffff) 62%, transparent) !important;
+                background-color: color-mix(in srgb, var(--dsw-alias-button-elevated-fill, #ffffff) 62%, transparent) !important;
+            }
+            /* 浅色设置弹窗同样保留主题底色 */
+            body:not([data-ds-dark-theme]) .ds-modal-content:has(.d316d158) {
+                background:
+                    linear-gradient(180deg,
+                        color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 82%, transparent) 0%,
+                        color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 68%, transparent) 100%) !important;
+            }
+            /* 系统设置弹窗：磨砂玻璃，保留边框与阴影 */
+            .ds-modal-content:has(.d316d158) {
+                --dsl-modal-content-color: transparent;
+                background:
+                    linear-gradient(180deg,
+                        color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent) 0%,
+                        color-mix(in srgb, var(--dsw-alias-bg-layer-2) 35%, transparent) 100%) !important;
+                background-color: transparent !important;
+                -webkit-backdrop-filter: blur(12px) saturate(1.12);
+                backdrop-filter: blur(12px) saturate(1.12);
+                box-shadow:
+                    inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-border-inverted) 55%, transparent),
+                    0 24px 70px rgba(0, 0, 0, .28) !important;
             }
             body::after {
                 content: "";
@@ -1962,8 +2051,28 @@
             .dsr-bg-title { font-size:11px; letter-spacing:0.04em; opacity:0.5; padding-bottom:2px; }
             .dsr-bg-row { display:flex; align-items:center; gap:8px; white-space:nowrap; }
             .dsr-bg-label { flex:0 0 48px; opacity:0.8; }
-            .dsr-bg-thumb { flex:0 0 30px; width:30px; height:22px; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; background-color:var(--dsw-alias-bg-layer-2); background-size:cover; background-position:center; background-repeat:no-repeat; box-sizing:border-box; }
+            .dsr-bg-thumb { flex:0 0 30px; position:relative; width:30px; height:22px; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; background-color:var(--dsw-alias-bg-layer-2); background-size:cover; background-position:center; background-repeat:no-repeat; background-origin:border-box; box-sizing:border-box; overflow:hidden; }
             .dsr-bg-thumb.is-empty { border-style:dashed; opacity:0.6; }
+            /* 悬停/隐藏态遮罩：仅在有图时变暗 */
+            .dsr-bg-thumb:not(.is-empty)::before { content:""; position:absolute; inset:0; background:rgba(0,0,0,0.55); opacity:0; transition:opacity .16s ease; pointer-events:none; }
+            .dsr-bg-thumb:not(.is-empty):hover::before,
+            .dsr-bg-thumb.is-hidden::before { opacity:1; }
+            /* 缩略图上的睁眼/闭眼切换按钮：悬停或已隐藏时可见 */
+            .dsr-bg-eye { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:0; border:0; background:transparent; color:#fff; cursor:pointer; opacity:0; transition:opacity .16s ease; }
+            .dsr-bg-thumb:not(.is-empty):hover .dsr-bg-eye,
+            .dsr-bg-thumb.is-hidden .dsr-bg-eye,
+            .dsr-bg-eye:focus-visible { opacity:1; }
+            .dsr-bg-eye:focus-visible { outline:1px solid rgba(255,255,255,0.85); outline-offset:-2px; }
+            .dsr-bg-eye svg { width:13px; height:13px; display:block; filter:drop-shadow(0 1px 2px rgba(0,0,0,0.55)); }
+            .dsr-bg-eye .dsr-eye-off { display:none; }
+            .dsr-bg-thumb.is-hidden .dsr-bg-eye .dsr-eye-on { display:none; }
+            .dsr-bg-thumb.is-hidden .dsr-bg-eye .dsr-eye-off { display:block; }
+            .dsr-bg-thumb.is-empty .dsr-bg-eye { display:none; }
+            /* 触屏无 hover：图标常显，保证可点击 */
+            @media (hover: none) {
+                .dsr-bg-eye { opacity:1; }
+                .dsr-bg-eye svg { background:rgba(0,0,0,0.35); border-radius:50%; padding:2px; box-sizing:content-box; }
+            }
             .dsr-bg-pick, .dsr-bg-reset { padding:2px 8px; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; background:transparent; color:inherit; font-size:11px; line-height:1.7; cursor:pointer; opacity:0.78; white-space:nowrap; }
             .dsr-bg-pick { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
             .dsr-bg-reset { margin-left:auto; }
@@ -2024,8 +2133,24 @@
             const thumb = document.createElement('div');
             thumb.className = 'dsr-bg-thumb is-empty';
             thumb.title = '当前背景图';
-            thumb.setAttribute('role', 'img');
-            thumb.setAttribute('aria-label', '未选择背景图');
+            // 缩略图上的显隐切换：睁眼 = 背景正在显示，闭眼 = 背景已关闭
+            const eyeBtn = document.createElement('button');
+            eyeBtn.type = 'button';
+            eyeBtn.className = 'dsr-bg-eye';
+            eyeBtn.title = '隐藏背景图';
+            eyeBtn.setAttribute('aria-label', '隐藏背景图');
+            eyeBtn.innerHTML = `
+                <svg class="dsr-eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg class="dsr-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                </svg>`;
+            thumb.appendChild(eyeBtn);
             const pickBtn = document.createElement('button');
             pickBtn.type = 'button';
             pickBtn.className = 'dsr-bg-pick';
@@ -2154,10 +2279,14 @@
             function syncUI() {
                 const cfg = getBgCfg();
                 const has = !!bgImageUrl;
+                const isHidden = has && cfg.hidden;
                 box.classList.toggle('is-default', !has);
                 thumb.classList.toggle('is-empty', !has);
+                thumb.classList.toggle('is-hidden', isHidden);
                 thumb.style.backgroundImage = has ? `url("${bgImageUrl}")` : '';
-                thumb.setAttribute('aria-label', has ? '当前背景图缩略图' : '未选择背景图');
+                eyeBtn.disabled = !has;
+                eyeBtn.title = isHidden ? '显示背景图' : '隐藏背景图';
+                eyeBtn.setAttribute('aria-label', isHidden ? '显示背景图' : '隐藏背景图');
                 opacityInput.value = String(cfg.opacity);
                 opacityVal.textContent = Math.round(cfg.opacity) + '%';
                 blurInput.value = String(cfg.blur);
@@ -2173,11 +2302,22 @@
                 flipYBtn.disabled = !has;
                 resetBtn.disabled = !has;
                 note.textContent = has
-                    ? '当前：' + FIT_LABELS[cfg.fit] + '；不透明度越低主题底色透出越多'
+                    ? (isHidden
+                        ? '背景图已隐藏，页面恢复主题底色；点击缩略图上的眼睛图标可重新显示'
+                        : '当前：' + FIT_LABELS[cfg.fit] + '；不透明度越低主题底色透出越多')
                     : '未选图片时背景跟随主题，支持 jpg / png / webp / gif';
             }
             bgSyncUI = syncUI;
             syncUI();
+
+            // 点击缩略图上的眼睛：只切换「页面是否显示背景图」，图片本身仍保留在 IndexedDB
+            eyeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (!bgImageUrl) return;
+                saveBgCfg({ hidden: !getBgCfg().hidden });
+                syncUI();
+                rebuild();
+            });
 
             opacityInput.addEventListener('input', () => {
                 opacityVal.textContent = opacityInput.value + '%';
@@ -2227,6 +2367,8 @@
                     note.textContent = '只支持图片文件（jpg / png / webp / gif）';
                     return;
                 }
+                // 选了新图默认立刻显示，避免停留在上一次的隐藏状态
+                saveBgCfg({ hidden: false });
                 // 先立即上图（原图 objectURL，零等待），再异步压缩落盘
                 setBgImageUrl(URL.createObjectURL(file));
                 syncUI();
@@ -2246,6 +2388,7 @@
             });
             resetBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                saveBgCfg({ hidden: false });
                 dbDelImage().catch(() => { /* ignore */ });
                 markHasImage(false);
                 setBgImageUrl('');
@@ -2279,6 +2422,1143 @@
                 }).catch(() => { /* 无痕模式等场景 IndexedDB 不可用，静默降级为跟随主题 */ });
             } catch (e) { /* ignore */ }
         })();
+    })();
+
+    // ====================================================================
+    // 个人资料模块（仅本机显示）
+    // --------------------------------------------------------------------
+    // DeepSeek 服务端不提供头像 / 昵称编辑，本模块只覆盖当前浏览器的显示：
+    //   1. 在「系统设置 → 账号管理」面板最上面注入「头像」「名称」两行；
+    //   2. 头像压缩成 192×192 的 data URL，与昵称一起存 localStorage；
+    //   3. 通过脱敏邮箱定位左下角账号行，替换显示的昵称和字母头像；
+    //   4. 跳过弹窗里的真实邮箱，不上传任何数据；
+    //   5. 头像行支持输入 QQ 号，经 qlogo 接口获取头像（GM_xmlhttpRequest 转 data URL）。
+    // ====================================================================
+    (function installProfileEditor() {
+        'use strict';
+
+        const STORE_KEY = 'dsr_profile_v1';
+        const TAB_LABELS = ['通用设置', '账号管理', '数据管理', '服务协议'];
+        const DEFAULT_PROFILE = { enabled: true, name: '', avatar: '', qq: '' };
+        const MASKED_EMAIL = /^\s*([A-Za-z0-9._%+-]*[*•·]{2,}[A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\s*(?:…|\.{3})?\s*$/;
+        const XPATH_MASKED = "//text()[contains(., '@') and (contains(., '*') or contains(., '•') or contains(., '·'))]";
+        const SKIP_SELECTOR = '.ds-modal-content, .dsr-acct-rows, .dsr-theme-picker, .dsr-replacer, .ds-copy-toast, textarea, input, select, [contenteditable=""], [contenteditable="true"], [data-dsr-pf-name]';
+
+        let profile = loadProfile();
+        let rowsEl = null;
+        let nameEditing = false;
+        let avatarBusy = false;
+        let qqBusy = false;
+        let tabIntentSeq = 0;
+        let navObserver = null;
+        let observedNav = null;
+        let syncingHost = false;
+        let scheduled = false;
+
+        // ---------- 存储 ----------
+        function normalizeProfile(raw) {
+            const o = raw && typeof raw === 'object' ? raw : {};
+            let name = typeof o.name === 'string' ? o.name.replace(/\s+/g, ' ').trim() : '';
+            if (name.length > 24) name = name.slice(0, 24);
+            const avatarValue = typeof o.avatar === 'string' ? o.avatar : '';
+            const avatar = /^data:image\//i.test(avatarValue) || /^https:\/\/q[0-9]?\.qlogo\.cn\//i.test(avatarValue)
+                ? avatarValue
+                : '';
+            let qq = o.qq == null ? '' : String(o.qq).replace(/\D/g, '');
+            if (qq.length > 12) qq = qq.slice(0, 12);
+            if (!/^\d{5,12}$/.test(qq)) qq = '';
+            return {
+                enabled: o.enabled !== false,
+                name: name,
+                avatar: avatar,
+                qq: qq,
+            };
+        }
+
+        function loadProfile() {
+            try {
+                const raw = localStorage.getItem(STORE_KEY);
+                return normalizeProfile(raw ? JSON.parse(raw) : null);
+            } catch (e) {
+                return Object.assign({}, DEFAULT_PROFILE);
+            }
+        }
+
+        function persistProfile() {
+            try {
+                localStorage.setItem(STORE_KEY, JSON.stringify(profile));
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        // ---------- 应用到头像 / 昵称 ----------
+        function notify(message) {
+            if (typeof showToast !== 'function') return;
+            try { showToast(message); } catch (e) { /* ignore */ }
+        }
+
+        function cssUrl(url) {
+            return 'url("' + String(url)
+                .replace(/\\/g, '\\\\')
+                .replace(/"/g, '\\"')
+                .replace(/[\r\n]/g, '') + '")';
+        }
+
+        function isRoundish(el, rect, cs) {
+            const raw = cs.borderRadius || '';
+            const half = Math.min(rect.width, rect.height) / 2;
+            const tokens = raw.split(/[\s/]+/).filter(Boolean);
+            for (let i = 0; i < tokens.length; i++) {
+                const token = tokens[i];
+                const value = parseFloat(token);
+                if (!Number.isFinite(value)) continue;
+                if (token.indexOf('%') !== -1) {
+                    if (value >= 40) return true;
+                } else if (value >= half - 2) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function isAvatarCandidate(el, anchorRect) {
+            if (!el || !anchorRect) return false;
+            if (el === document.body || el === document.documentElement) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 16 || rect.height < 16) return false;
+            if (rect.width > 128 || rect.height > 128) return false;
+            if (Math.abs(rect.width - rect.height) > Math.max(3, rect.width * 0.18)) return false;
+            if (rect.left > anchorRect.left + 2) return false;
+            const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+            const centerY = rect.top + rect.height / 2;
+            if (Math.abs(centerY - anchorCenterY) > Math.max(18, anchorRect.height)) return false;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+            return isRoundish(el, rect, cs);
+        }
+
+        function findAvatar(scope, anchorEl) {
+            if (!scope || !anchorEl) return null;
+            const anchorRect = anchorEl.getBoundingClientRect();
+            if (!anchorRect.width && !anchorRect.height) return null;
+
+            // 当前版本的稳定类名；类名改版后走下面的几何查找
+            const exact = scope.querySelector('.ede5bc47');
+            if (exact && isAvatarCandidate(exact, anchorRect)) return exact;
+
+            let best = null;
+            let bestScore = Infinity;
+            let node = scope;
+            for (let depth = 0; depth < 3 && node && node !== document.body; depth++, node = node.parentElement) {
+                const candidates = node.querySelectorAll('div, span, img, i, button, a');
+                for (let i = 0; i < candidates.length; i++) {
+                    const el = candidates[i];
+                    if (el === anchorEl || el.contains(anchorEl) || anchorEl.contains(el)) continue;
+                    if (!isAvatarCandidate(el, anchorRect)) continue;
+                    const text = (el.textContent || '').trim();
+                    if (el.tagName !== 'IMG' && text.length > 2) continue;
+                    const rect = el.getBoundingClientRect();
+                    const centerY = rect.top + rect.height / 2;
+                    const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+                    const gap = anchorRect.left - rect.right;
+                    const score = Math.abs(centerY - anchorCenterY) * 4 + Math.abs(gap) + Math.max(0, 40 - rect.width);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = el;
+                    }
+                }
+                if (best) break;
+            }
+            return best;
+        }
+
+        function findAccountRow(anchorEl) {
+            if (!anchorEl) return null;
+            if (anchorEl.closest('.ds-modal-content')) return null;
+            let el = anchorEl;
+            for (let depth = 0; depth < 4 && el && el !== document.body; depth++, el = el.parentElement) {
+                const avatar = findAvatar(el, anchorEl);
+                if (avatar) return { row: el, avatar: avatar };
+            }
+            return null;
+        }
+
+        function collectAnchors() {
+            const anchors = [];
+            if (!document.body) return anchors;
+            let snapshot = null;
+            try {
+                snapshot = document.evaluate(XPATH_MASKED, document.body, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+            } catch (e) {
+                snapshot = null;
+            }
+            if (snapshot) {
+                for (let i = 0; i < snapshot.snapshotLength; i++) {
+                    const node = snapshot.snapshotItem(i);
+                    if (!node || !node.nodeValue) continue;
+                    if (!MASKED_EMAIL.test(node.nodeValue)) continue;
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest(SKIP_SELECTOR)) continue;
+                    anchors.push({ node: node, el: parent });
+                }
+            }
+            // 昵称替换后，用昵称 span 作为锚点继续维护头像
+            const names = document.querySelectorAll('[data-dsr-pf-name]');
+            for (let i = 0; i < names.length; i++) {
+                const span = names[i];
+                if (span.closest('.ds-modal-content')) continue;
+                anchors.push({ span: span, el: span.parentElement || span });
+            }
+            return anchors;
+        }
+
+        function applyAvatar(el) {
+            if (!el || !profile.avatar) return;
+            const src = profile.avatar;
+
+            if (el.tagName === 'IMG') {
+                if (el.getAttribute('data-dsr-pf-avatar-src') === src && el.getAttribute('src') === src) return;
+                if (!el.hasAttribute('data-dsr-pf-orig-src')) {
+                    el.setAttribute('data-dsr-pf-orig-src', el.getAttribute('src') || '');
+                }
+                el.setAttribute('src', src);
+                el.style.objectFit = 'cover';
+                el.setAttribute('data-dsr-pf-avatar', '1');
+                el.setAttribute('data-dsr-pf-avatar-src', src);
+                return;
+            }
+
+            const current = el.style.backgroundImage || '';
+            if (el.getAttribute('data-dsr-pf-avatar-src') === src && current && current !== 'none') return;
+            if (!el.hasAttribute('data-dsr-pf-orig-style')) {
+                el.setAttribute('data-dsr-pf-orig-style', el.getAttribute('style') || '');
+            }
+            el.style.backgroundImage = cssUrl(src);
+            el.style.backgroundSize = 'cover';
+            el.style.backgroundPosition = 'center center';
+            el.style.backgroundRepeat = 'no-repeat';
+            el.style.color = 'transparent';
+            el.setAttribute('data-dsr-pf-avatar', '1');
+            el.setAttribute('data-dsr-pf-avatar-src', src);
+
+            const children = el.querySelectorAll('*');
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i];
+                if (!child.hasAttribute('data-dsr-pf-child-style')) {
+                    child.setAttribute('data-dsr-pf-child-style', child.getAttribute('style') || '');
+                }
+                child.style.visibility = 'hidden';
+            }
+        }
+
+        function replaceNameNode(node) {
+            if (!profile.name) return null;
+            const value = node.nodeValue;
+            const match = MASKED_EMAIL.exec(value);
+            if (!match) return null;
+            const email = match[1];
+            const start = match.index + match[0].indexOf(email);
+            const end = start + email.length;
+
+            const span = document.createElement('span');
+            span.setAttribute('data-dsr-pf-name', '1');
+            span.setAttribute('data-dsr-pf-orig', email);
+            span.textContent = profile.name;
+            span.style.font = 'inherit';
+            span.style.color = 'inherit';
+            span.style.letterSpacing = 'inherit';
+
+            const fragment = document.createDocumentFragment();
+            if (start > 0) fragment.appendChild(document.createTextNode(value.slice(0, start)));
+            fragment.appendChild(span);
+            if (end < value.length) fragment.appendChild(document.createTextNode(value.slice(end)));
+            node.parentNode.replaceChild(fragment, node);
+            return span;
+        }
+
+        function restoreNames() {
+            const spans = document.querySelectorAll('[data-dsr-pf-name]');
+            for (let i = 0; i < spans.length; i++) {
+                const span = spans[i];
+                const original = span.getAttribute('data-dsr-pf-orig') || '';
+                span.replaceWith(document.createTextNode(original));
+            }
+        }
+
+        function restoreAvatars() {
+            const avatars = document.querySelectorAll('[data-dsr-pf-avatar]');
+            for (let i = 0; i < avatars.length; i++) {
+                const el = avatars[i];
+                if (el.tagName === 'IMG') {
+                    const original = el.getAttribute('data-dsr-pf-orig-src');
+                    if (original !== null) {
+                        if (original) el.setAttribute('src', original);
+                        else el.removeAttribute('src');
+                        el.removeAttribute('data-dsr-pf-orig-src');
+                    }
+                    if (el.style.objectFit === 'cover') el.style.objectFit = '';
+                } else {
+                    const children = el.querySelectorAll('[data-dsr-pf-child-style]');
+                    for (let j = 0; j < children.length; j++) {
+                        const child = children[j];
+                        const childStyle = child.getAttribute('data-dsr-pf-child-style');
+                        if (childStyle) child.setAttribute('style', childStyle);
+                        else child.removeAttribute('style');
+                        child.removeAttribute('data-dsr-pf-child-style');
+                    }
+                    const original = el.getAttribute('data-dsr-pf-orig-style');
+                    if (original !== null) {
+                        if (original) el.setAttribute('style', original);
+                        else el.removeAttribute('style');
+                        el.removeAttribute('data-dsr-pf-orig-style');
+                    }
+                }
+                el.removeAttribute('data-dsr-pf-avatar');
+                el.removeAttribute('data-dsr-pf-avatar-src');
+            }
+        }
+
+        function applyProfileToPage() {
+            if (!document.body) return;
+            if (!profile.name && !profile.avatar) {
+                restoreNames();
+                restoreAvatars();
+                return;
+            }
+            if (!profile.name) restoreNames();
+            if (!profile.avatar) restoreAvatars();
+
+            const anchors = collectAnchors();
+            const seen = new Set();
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                const anchorEl = anchor.el;
+                if (!anchorEl || !anchorEl.isConnected) continue;
+                if (anchorEl.closest('.ds-modal-content')) continue;
+
+                const row = findAccountRow(anchorEl);
+                if (!row) continue;
+
+                if (profile.avatar && !seen.has(row.avatar)) {
+                    applyAvatar(row.avatar);
+                    seen.add(row.avatar);
+                }
+                if (anchor.span) {
+                    if (anchor.span.textContent !== profile.name) anchor.span.textContent = profile.name;
+                } else if (anchor.node && profile.name) {
+                    replaceNameNode(anchor.node);
+                }
+            }
+        }
+
+        // ---------- 账号管理面板里的两行 ----------
+        function ensureStyle() {
+            if (document.getElementById('dsr-acct-style')) return;
+            const style = document.createElement('style');
+            style.id = 'dsr-acct-style';
+            style.textContent = `
+                .dsr-acct-rows {
+                    box-sizing: border-box;
+                    width: 100%;
+                    margin: 0;
+                    padding: 4px 24px 0;
+                    background: transparent;
+                }
+                .dsr-acct-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 16px;
+                    min-height: 60px;
+                    padding: 12px 0;
+                    box-sizing: border-box;
+                }
+                .dsr-acct-label {
+                    flex: 0 0 auto;
+                    color: var(--dsw-alias-label-primary, #e8e8e8);
+                    font-size: 14px;
+                    line-height: 22px;
+                }
+                .dsr-acct-right {
+                    display: flex;
+                    align-items: center;
+                    justify-content: flex-end;
+                    gap: 6px;
+                    row-gap: 6px;
+                    flex-wrap: wrap;
+                    min-width: 0;
+                }
+                .dsr-acct-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 10px;
+                    min-width: 0;
+                    max-width: 100%;
+                    margin: 0;
+                    padding: 4px 8px;
+                    border: 0;
+                    border-radius: 8px;
+                    background: transparent;
+                    color: inherit;
+                    font: inherit;
+                    text-align: left;
+                    cursor: pointer;
+                    transition: background-color .15s ease;
+                }
+                .dsr-acct-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.06)); }
+                .dsr-acct-value {
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    max-width: 260px;
+                    color: var(--dsw-alias-label-primary, #e8e8e8);
+                    font-size: 14px;
+                }
+                .dsr-acct-avatar-preview {
+                    width: 32px;
+                    height: 32px;
+                    flex: 0 0 32px;
+                    border-radius: 50%;
+                    background-color: var(--dsw-alias-bg-skeleton, rgba(255,255,255,.08));
+                    background-size: cover;
+                    background-position: center;
+                    background-repeat: no-repeat;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    overflow: hidden;
+                    color: var(--dsw-alias-label-tertiary, #8c8c8c);
+                    font-size: 15px;
+                    font-weight: 500;
+                }
+                .dsr-acct-avatar-preview.has-image span { display: none; }
+                .dsr-acct-remove {
+                    margin: 0;
+                    padding: 4px 6px;
+                    border: 0;
+                    border-radius: 6px;
+                    background: transparent;
+                    color: var(--dsw-alias-label-tertiary, #8c8c8c);
+                    font: inherit;
+                    font-size: 12px;
+                    cursor: pointer;
+                }
+                .dsr-acct-remove:hover { color: var(--dsw-alias-label-primary, #fff); }
+                .dsr-acct-pencil { width: 14px; height: 14px; flex: 0 0 14px; color: #000; opacity: 1; }
+                body[data-ds-dark-theme] .dsr-acct-pencil { color: inherit; opacity: .55; }
+                .dsr-acct-name-input {
+                    width: 200px;
+                    max-width: 100%;
+                    height: 32px;
+                    padding: 0 10px;
+                    box-sizing: border-box;
+                    border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16));
+                    border-radius: 8px;
+                    background: var(--dsw-alias-bg-layer-3, rgba(255,255,255,.04));
+                    color: inherit;
+                    font: inherit;
+                    font-size: 14px;
+                    outline: none;
+                }
+                .dsr-acct-name-input:focus { border-color: var(--dsw-alias-brand-primary, #4d6bfe); }
+                .dsr-acct-btn.is-busy { opacity: .55; pointer-events: none; }
+                .dsr-acct-qq {
+                    height: 28px;
+                    padding: 0 10px;
+                    box-sizing: border-box;
+                    border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16));
+                    border-radius: 8px;
+                    background: transparent;
+                    color: var(--dsw-alias-label-secondary, #a8a8a8);
+                    font: inherit;
+                    font-size: 12px;
+                    line-height: 1;
+                    white-space: nowrap;
+                    cursor: pointer;
+                    transition: color .15s ease, border-color .15s ease;
+                }
+                .dsr-acct-qq:hover {
+                    color: var(--dsw-alias-label-primary, #fff);
+                    border-color: var(--dsw-alias-border-l3, rgba(255,255,255,.24));
+                }
+                .dsr-acct-qq.is-busy { opacity: .55; pointer-events: none; }
+                @media (max-width: 560px) {
+                    .dsr-acct-value { max-width: 150px; }
+                    .dsr-acct-name-input { width: 140px; }
+                }
+            `;
+            (document.head || document.documentElement).appendChild(style);
+        }
+
+        function findSettingsModal() {
+            const dialogs = document.querySelectorAll('.ds-modal-content[role="dialog"]');
+            for (let i = 0; i < dialogs.length; i++) {
+                const modal = dialogs[i];
+                const title = modal.querySelector('.ds-modal-content__title');
+                if (title && (title.textContent || '').trim() === '系统设置') return modal;
+            }
+            const allDialogs = document.querySelectorAll('[role="dialog"]');
+            for (let i = 0; i < allDialogs.length; i++) {
+                const modal = allDialogs[i];
+                const txt = modal.textContent || '';
+                if (txt.indexOf('系统设置') !== -1 && txt.indexOf('通用设置') !== -1 && txt.indexOf('账号管理') !== -1) return modal;
+            }
+            return null;
+        }
+
+        function getTabs(modal) {
+            const tabs = [];
+            if (!modal) return tabs;
+            const buttons = modal.querySelectorAll('.ds-button');
+            for (let i = 0; i < buttons.length; i++) {
+                const btn = buttons[i];
+                const content = btn.querySelector('.ds-button__content');
+                const label = content ? (content.textContent || '').trim() : '';
+                if (TAB_LABELS.indexOf(label) !== -1) tabs.push({ el: btn, label: label, content: content });
+            }
+            if (tabs.length >= 3) return tabs;
+
+            const found = [];
+            const walker = document.createTreeWalker(modal, NodeFilter.SHOW_ELEMENT, null);
+            let el;
+            while ((el = walker.nextNode())) {
+                if (el.children.length > 2) continue;
+                const text = (el.textContent || '').trim();
+                if (TAB_LABELS.indexOf(text) === -1) continue;
+                const clickable = el.closest('[role="button"], button, a') || el;
+                if (!found.some((item) => item.el === clickable || item.el.contains(clickable))) {
+                    found.push({ el: clickable, label: text, content: el });
+                }
+            }
+            return found;
+        }
+
+        function tabHasActiveBg(tab) {
+            if (!tab || !tab.el) return false;
+            try {
+                const bg = getComputedStyle(tab.el).backgroundColor;
+                return !!bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function findActiveTab(tabs) {
+            const list = tabs.filter((t) => t.el);
+            if (!list.length) return null;
+
+            // 站点用额外 class 标记当前标签；先按唯一 class 找，避免 hover 背景误判
+            const counts = new Map();
+            for (let i = 0; i < list.length; i++) {
+                Array.from(list[i].el.classList).forEach((name) => {
+                    counts.set(name, (counts.get(name) || 0) + 1);
+                });
+            }
+            const unique = list.filter((t) => Array.from(t.el.classList).some((name) => (
+                counts.get(name) === 1 && name.indexOf('dsr-') !== 0
+            )));
+            const withBg = (arr) => arr.find((t) => tabHasActiveBg(t));
+            const uniqueActive = withBg(unique) || unique.find((t) => t.el.classList.contains('_699d482'));
+            if (uniqueActive) return uniqueActive;
+
+            return withBg(list) || null;
+        }
+
+        function findAccountContent(modal) {
+            if (!modal) return null;
+            const contents = modal.querySelectorAll('.ds-scroll-area__content');
+            for (let i = 0; i < contents.length; i++) {
+                const el = contents[i];
+                if (el.closest('.ds-modal-content') !== modal) continue;
+                if (el.children.length) return el;
+            }
+            return contents[0] || null;
+        }
+
+        function getSiteAvatarLetter() {
+            const anchors = collectAnchors();
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                if (!anchor.el || anchor.el.closest('.ds-modal-content')) continue;
+                const row = findAccountRow(anchor.el);
+                if (!row) continue;
+                const text = (row.avatar.textContent || '').trim();
+                if (text && text.length <= 2) return text.charAt(0).toUpperCase();
+            }
+            return 'Q';
+        }
+
+        function getAccountEmail() {
+            const named = document.querySelector('[data-dsr-pf-name]');
+            if (named) {
+                const original = named.getAttribute('data-dsr-pf-orig');
+                if (original) return original;
+            }
+            const anchors = collectAnchors();
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                if (!anchor.node) continue;
+                const match = MASKED_EMAIL.exec(anchor.node.nodeValue || '');
+                if (match) return match[1];
+            }
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                if (anchor.span) {
+                    const original = anchor.span.getAttribute('data-dsr-pf-orig');
+                    if (original) return original;
+                }
+            }
+            return '';
+        }
+
+        function imageToAvatar(file) {
+            return new Promise((resolve, reject) => {
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const size = 192;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) throw new Error('canvas');
+                        const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+                        const w = img.naturalWidth * scale;
+                        const h = img.naturalHeight * scale;
+                        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+                        let data = canvas.toDataURL('image/webp', 0.9);
+                        if (!/^data:image\/webp/i.test(data)) data = canvas.toDataURL('image/png');
+                        if (data.length > 500 * 1024) data = canvas.toDataURL('image/jpeg', 0.82);
+                        resolve(data);
+                    } catch (e) {
+                        reject(e);
+                    } finally {
+                        URL.revokeObjectURL(url);
+                    }
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    reject(new Error('decode'));
+                };
+                img.src = url;
+            });
+        }
+
+        function renderRows() {
+            if (!rowsEl || !rowsEl.isConnected) return;
+            if (nameEditing && !rowsEl.querySelector('.dsr-acct-name-input')) nameEditing = false;
+
+            const preview = rowsEl.querySelector('[data-role="avatar-preview"]');
+            const letter = rowsEl.querySelector('[data-role="avatar-letter"]');
+            const avatarText = rowsEl.querySelector('[data-role="avatar-text"]');
+            const removeBtn = rowsEl.querySelector('[data-role="avatar-remove"]');
+            const avatarBtn = rowsEl.querySelector('[data-role="avatar-btn"]');
+            const qqBtn = rowsEl.querySelector('[data-role="qq-avatar"]');
+
+            if (preview) {
+                if (profile.avatar) {
+                    preview.classList.add('has-image');
+                    preview.style.backgroundImage = cssUrl(profile.avatar);
+                } else {
+                    preview.classList.remove('has-image');
+                    preview.style.backgroundImage = '';
+                    if (letter) {
+                        const nextLetter = getSiteAvatarLetter();
+                        if (letter.textContent !== nextLetter) letter.textContent = nextLetter;
+                    }
+                }
+            }
+            if (avatarText) {
+                const nextText = avatarBusy ? '处理中…' : (profile.avatar ? '更换头像' : '选择头像');
+                if (avatarText.textContent !== nextText) avatarText.textContent = nextText;
+            }
+            if (avatarBtn) avatarBtn.classList.toggle('is-busy', avatarBusy);
+            if (removeBtn) removeBtn.style.display = profile.avatar && !avatarBusy ? '' : 'none';
+            if (qqBtn) {
+                const nextQq = qqBusy ? '获取中…' : 'QQ头像';
+                if (qqBtn.textContent !== nextQq) qqBtn.textContent = nextQq;
+                qqBtn.classList.toggle('is-busy', qqBusy);
+            }
+
+            if (!nameEditing) {
+                const nameText = rowsEl.querySelector('[data-role="name-text"]');
+                if (nameText) {
+                    const email = getAccountEmail();
+                    const nextName = profile.name || email || '未设置';
+                    if (nameText.textContent !== nextName) nameText.textContent = nextName;
+                    const nextTitle = profile.name || email || '';
+                    if (nameText.title !== nextTitle) nameText.title = nextTitle;
+                }
+            }
+        }
+
+        function buildRows() {
+            const rows = document.createElement('div');
+            rows.className = 'dsr-acct-rows';
+            rows.setAttribute('data-dsr-acct-rows', '1');
+            rows.innerHTML = `
+                <div class="dsr-acct-row">
+                    <span class="dsr-acct-label">头像</span>
+                    <div class="dsr-acct-right">
+                        <button type="button" class="dsr-acct-qq" data-role="qq-avatar" title="点击获取QQ头像；右键修改QQ号">QQ头像</button>
+                        <button type="button" class="dsr-acct-btn" data-role="avatar-btn" title="仅在本机浏览器显示，不会上传或修改账号资料">
+                            <span class="dsr-acct-avatar-preview" data-role="avatar-preview"><span data-role="avatar-letter">Q</span></span>
+                            <span class="dsr-acct-value" data-role="avatar-text">选择头像</span>
+                        </button>
+                        <button type="button" class="dsr-acct-remove" data-role="avatar-remove" style="display:none" title="恢复默认头像">移除</button>
+                    </div>
+                </div>
+                <div class="dsr-acct-row">
+                    <span class="dsr-acct-label">名称</span>
+                    <div class="dsr-acct-right" data-role="name-wrap">
+                        <button type="button" class="dsr-acct-btn" data-role="name-btn" title="点击修改名称，仅在本机浏览器显示">
+                            <span class="dsr-acct-value" data-role="name-text">未设置</span>
+                            <svg class="dsr-acct-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+                        </button>
+                    </div>
+                </div>
+                <input type="file" accept="image/*" hidden data-role="avatar-file">
+            `;
+
+            const fileInput = rows.querySelector('[data-role="avatar-file"]');
+            const avatarBtn = rows.querySelector('[data-role="avatar-btn"]');
+            const qqBtn = rows.querySelector('[data-role="qq-avatar"]');
+            qqBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                startQqAvatar(false);
+            });
+            qqBtn.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startQqAvatar(true);
+            });
+            avatarBtn.addEventListener('click', () => {
+                if (avatarBusy || qqBusy) return;
+                fileInput.click();
+            });
+            fileInput.addEventListener('change', () => {
+                const file = fileInput.files && fileInput.files[0];
+                fileInput.value = '';
+                if (file) handleAvatarFile(file);
+            });
+            rows.querySelector('[data-role="avatar-remove"]').addEventListener('click', (e) => {
+                e.stopPropagation();
+                removeAvatar();
+            });
+            rows.querySelector('[data-role="name-btn"]').addEventListener('click', startNameEdit);
+            return rows;
+        }
+
+        function syncHostPadding(content) {
+            if (!rowsEl || !content) return;
+            try {
+                const cs = getComputedStyle(content);
+                if (cs.paddingLeft) rowsEl.style.paddingLeft = cs.paddingLeft;
+                if (cs.paddingRight) rowsEl.style.paddingRight = cs.paddingRight;
+            } catch (e) { /* ignore */ }
+        }
+
+        function ensureHostForModal() {
+            const modal = findSettingsModal();
+            if (!modal) return null;
+            const content = findAccountContent(modal);
+            const scroll = content && content.parentElement;
+            if (!scroll) return null;
+            return ensureHost(scroll, content);
+        }
+
+        function removeHost() {
+            const hosts = document.querySelectorAll('.dsr-acct-rows');
+            for (let i = 0; i < hosts.length; i++) {
+                const host = hosts[i];
+                const input = host.querySelector('.dsr-acct-name-input');
+                if (input) commitName(input.value);
+                host.remove();
+            }
+            rowsEl = null;
+            nameEditing = false;
+        }
+
+        function syncHostVisibility() {
+            if (syncingHost) return;
+            syncingHost = true;
+            try {
+                const modal = findSettingsModal();
+                if (!modal || modal.getClientRects().length === 0) {
+                    removeHost();
+                    return;
+                }
+                const tabs = getTabs(modal);
+                if (tabs.length < 3) return;
+                const active = findActiveTab(tabs);
+                if (!active) return;
+                if (active.label !== '账号管理') {
+                    removeHost();
+                    return;
+                }
+                ensureHostForModal();
+            } finally {
+                syncingHost = false;
+            }
+        }
+
+        function ensureHost(scroll, content) {
+            if (!scroll || !content) return null;
+            // 宿主只在该标签激活时存在，放在滚动容器里、React 内容区之外
+            let host = scroll.querySelector(':scope > .dsr-acct-rows');
+            if (!host) {
+                const stale = document.querySelectorAll('.dsr-acct-rows');
+                for (let i = 0; i < stale.length; i++) {
+                    const oldHost = stale[i];
+                    const oldInput = oldHost.querySelector('.dsr-acct-name-input');
+                    if (oldInput) commitName(oldInput.value);
+                    oldHost.remove();
+                }
+                host = buildRows();
+                scroll.insertBefore(host, content);
+                nameEditing = false;
+            }
+            rowsEl = host;
+            syncHostPadding(content);
+            renderRows();
+            return host;
+        }
+
+        function handleAvatarFile(file) {
+            if (!file || avatarBusy || qqBusy) return;
+            if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
+                notify('仅支持 JPG / PNG / WebP / GIF');
+                return;
+            }
+            if (file.size > 12 * 1024 * 1024) {
+                notify('图片超过 12MB，请换一张');
+                return;
+            }
+            avatarBusy = true;
+            renderRows();
+            imageToAvatar(file).then((data) => {
+                profile = normalizeProfile(Object.assign({}, profile, { avatar: data, enabled: true }));
+                const saved = persistProfile();
+                restoreAvatars();
+                applyProfileToPage();
+                avatarBusy = false;
+                renderRows();
+                notify(saved ? '头像已更新（仅本机）' : '头像仅本次会话生效');
+            }).catch(() => {
+                avatarBusy = false;
+                renderRows();
+                notify('图片读取失败，请换一张');
+            });
+        }
+
+        function removeAvatar() {
+            if (avatarBusy || qqBusy) return;
+            profile = normalizeProfile(Object.assign({}, profile, { avatar: '', enabled: true }));
+            const saved = persistProfile();
+            restoreAvatars();
+            applyProfileToPage();
+            renderRows();
+            notify(saved ? '已恢复默认头像' : '已恢复默认头像（仅本次会话）');
+        }
+
+        function guessQqFromEmail() {
+            const email = getAccountEmail();
+            const match = /^(\d{5,12})@qq\.com$/i.exec(email || '');
+            return match ? match[1] : '';
+        }
+
+        function startQqAvatar(force) {
+            if (qqBusy || avatarBusy) return;
+            let qq = profile.qq || guessQqFromEmail();
+            if (force || !qq) {
+                const entered = window.prompt('请输入QQ号，用于获取QQ头像（仅保存在本机）', qq || '');
+                if (entered === null) return;
+                qq = String(entered).replace(/\D/g, '');
+                if (!/^\d{5,12}$/.test(qq)) {
+                    notify('QQ号格式不正确（5-12 位数字）');
+                    return;
+                }
+                profile = normalizeProfile(Object.assign({}, profile, { qq: qq, enabled: true }));
+                persistProfile();
+                renderRows();
+            }
+            fetchQqAvatar(qq);
+        }
+
+        function fetchQqAvatar(qq) {
+            if (!/^\d{5,12}$/.test(qq || '') || qqBusy) return;
+            qqBusy = true;
+            renderRows();
+            const request = typeof GM_xmlhttpRequest === 'function'
+                ? fetchQqViaGM(qq)
+                : fetchQqRemote(qq);
+            request.then((src) => {
+                profile = normalizeProfile(Object.assign({}, profile, { qq: qq, avatar: src, enabled: true }));
+                const saved = persistProfile();
+                restoreAvatars();
+                applyProfileToPage();
+                qqBusy = false;
+                renderRows();
+                notify(saved ? 'QQ头像已更新（仅本机）' : 'QQ头像仅本次会话生效');
+            }).catch(() => {
+                qqBusy = false;
+                renderRows();
+                notify(typeof GM_xmlhttpRequest === 'function'
+                    ? 'QQ头像获取失败，请检查QQ号或网络'
+                    : 'QQ头像加载失败：需要允许跨域请求（GM_xmlhttpRequest）');
+            });
+        }
+
+        function fetchQqViaGM(qq) {
+            return new Promise((resolve, reject) => {
+                const urls = [
+                    'https://q1.qlogo.cn/g?b=qq&nk=' + encodeURIComponent(qq) + '&s=640',
+                    'https://q.qlogo.cn/headimg_dl?dst_uin=' + encodeURIComponent(qq) + '&spec=640',
+                ];
+                const tryAt = (index) => {
+                    if (index >= urls.length) {
+                        reject(new Error('qq avatar fetch failed'));
+                        return;
+                    }
+                    try {
+                        GM_xmlhttpRequest({
+                            method: 'GET',
+                            url: urls[index],
+                            responseType: 'arraybuffer',
+                            timeout: 15000,
+                            onload: (res) => {
+                                if (!res || res.status < 200 || res.status >= 300 || !res.response) {
+                                    tryAt(index + 1);
+                                    return;
+                                }
+                                const headers = res.responseHeaders || '';
+                                const match = /content-type:\s*([^\r\n;]+)/i.exec(headers);
+                                let type = match ? match[1].trim() : 'image/jpeg';
+                                if (!/^image\//i.test(type)) type = 'image/jpeg';
+                                try {
+                                    const blob = new Blob([res.response], { type: type });
+                                    const file = new File([blob], 'qq-avatar', { type: type });
+                                    imageToAvatar(file).then(resolve).catch(() => tryAt(index + 1));
+                                } catch (e) {
+                                    tryAt(index + 1);
+                                }
+                            },
+                            onerror: () => tryAt(index + 1),
+                            ontimeout: () => tryAt(index + 1),
+                        });
+                    } catch (e) {
+                        tryAt(index + 1);
+                    }
+                };
+                tryAt(0);
+            });
+        }
+
+        function fetchQqRemote(qq) {
+            return new Promise((resolve, reject) => {
+                const url = 'https://q1.qlogo.cn/g?b=qq&nk=' + encodeURIComponent(qq) + '&s=640';
+                const img = new Image();
+                img.onload = () => resolve(url);
+                img.onerror = () => reject(new Error('qq avatar load failed'));
+                img.src = url;
+            });
+        }
+
+        function commitName(value) {
+            const next = normalizeProfile(Object.assign({}, profile, { name: value, enabled: true }));
+            if (next.name === profile.name) return;
+            profile = next;
+            const saved = persistProfile();
+            restoreNames();
+            applyProfileToPage();
+            notify(saved ? (profile.name ? '名称已更新（仅本机）' : '已恢复原邮箱显示') : '仅本次会话生效');
+        }
+
+        function startNameEdit() {
+            if (!rowsEl || !rowsEl.isConnected || nameEditing || avatarBusy) return;
+            const wrap = rowsEl.querySelector('[data-role="name-wrap"]');
+            const btn = rowsEl.querySelector('[data-role="name-btn"]');
+            if (!wrap || !btn) return;
+
+            nameEditing = true;
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'dsr-acct-name-input';
+            input.maxLength = 24;
+            input.value = profile.name || '';
+            input.placeholder = getAccountEmail() || '输入名称';
+            input.setAttribute('aria-label', '名称');
+            btn.style.display = 'none';
+            wrap.appendChild(input);
+            input.focus();
+            input.select();
+
+            let done = false;
+            const finish = (save) => {
+                if (done) return;
+                done = true;
+                const value = input.value;
+                input.remove();
+                btn.style.display = '';
+                nameEditing = false;
+                if (save) commitName(value);
+                renderRows();
+            };
+
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    finish(true);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    finish(false);
+                }
+            });
+            input.addEventListener('blur', () => finish(true));
+        }
+
+        function ensureUI() {
+            ensureStyle();
+            const modal = findSettingsModal();
+            if (!modal || modal.getClientRects().length === 0) {
+                removeHost();
+                if (navObserver) {
+                    navObserver.disconnect();
+                    navObserver = null;
+                }
+                observedNav = null;
+                return;
+            }
+            const tabs = getTabs(modal);
+            if (tabs.length < 3) return;
+            const nav = tabs[0].el.parentElement;
+            if (!nav) return;
+
+            if (nav !== observedNav) {
+                if (navObserver) navObserver.disconnect();
+                observedNav = nav;
+                navObserver = new MutationObserver(() => syncHostVisibility());
+                navObserver.observe(nav, {
+                    attributes: true,
+                    attributeFilter: ['class', 'aria-selected'],
+                    subtree: true,
+                });
+            }
+
+            const active = findActiveTab(tabs);
+            if (!active) return;
+            if (active.label !== '账号管理') {
+                removeHost();
+                return;
+            }
+            const content = findAccountContent(modal);
+            if (!content) return;
+            const scroll = content.parentElement;
+            if (!scroll) return;
+            ensureHost(scroll, content);
+        }
+
+        function onTabIntent(e) {
+            const target = e && e.target;
+            if (!target || !target.closest) return;
+            if (!target.closest('.ds-modal-content')) return;
+            const btn = target.closest('.ds-button');
+            if (!btn) return;
+            const content = btn.querySelector('.ds-button__content');
+            const label = content ? (content.textContent || '').trim() : '';
+            if (TAB_LABELS.indexOf(label) === -1) return;
+
+            const show = label === '账号管理';
+            const seq = ++tabIntentSeq;
+            if (show) {
+                ensureHostForModal();
+                if (rowsEl) {
+                    const modal = findSettingsModal();
+                    const panel = modal ? findAccountContent(modal) : null;
+                    syncHostPadding(panel);
+                    renderRows();
+                }
+            } else {
+                removeHost();
+            }
+
+            // React 替换内容时可能重建滚动区；在点击后的同一帧和短延时补一次
+            const recheck = () => {
+                if (seq !== tabIntentSeq) return;
+                if (show) {
+                    ensureHostForModal();
+                    if (!rowsEl) return;
+                    const m = findSettingsModal();
+                    const p = m ? findAccountContent(m) : null;
+                    syncHostPadding(p);
+                    renderRows();
+                } else {
+                    removeHost();
+                }
+            };
+            requestAnimationFrame(recheck);
+            setTimeout(recheck, 0);
+            setTimeout(recheck, 60);
+        }
+
+        function schedule() {
+            if (scheduled) return;
+            scheduled = true;
+            setTimeout(() => {
+                scheduled = false;
+                if (document.hidden) return;
+                ensureUI();
+                applyProfileToPage();
+            }, 120);
+        }
+
+        function start() {
+            if (!document.body) return;
+            ensureStyle();
+            ensureUI();
+            applyProfileToPage();
+
+            const observer = new MutationObserver(schedule);
+            observer.observe(document.body, { childList: true, subtree: true });
+
+            // 点击/键盘切换设置标签时立即切宿主显示；内容区更新后由 nav 观察器/兜底再校正
+            document.addEventListener('click', (e) => {
+                if (e.target && e.target.closest && e.target.closest('.ds-modal-content')) {
+                    onTabIntent(e);
+                    schedule();
+                }
+            }, true);
+            document.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if (e.target && e.target.closest && e.target.closest('.ds-modal-content')) {
+                    onTabIntent(e);
+                    schedule();
+                }
+            }, true);
+            window.addEventListener('resize', () => {
+                if (!rowsEl || !rowsEl.isConnected) return;
+                const modal = findSettingsModal();
+                const content = modal ? findAccountContent(modal) : null;
+                syncHostPadding(content);
+            });
+
+            setInterval(() => {
+                if (document.hidden) return;
+                ensureUI();
+                applyProfileToPage();
+            }, 1500);
+
+            setTimeout(() => { ensureUI(); applyProfileToPage(); }, 500);
+            setTimeout(() => { ensureUI(); applyProfileToPage(); }, 1500);
+        }
+
+        if (document.body) start();
+        else document.addEventListener('DOMContentLoaded', start, { once: true });
     })();
 
 
