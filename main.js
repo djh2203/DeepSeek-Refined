@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DeepSeek-Refined
 // @namespace    https://github.com/djh2203/DeepSeek-Refined
-// @version      2.2
+// @version      2.3
 // @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关；其下方的「输入框透明」开关（默认关闭）可单独让聊天输入框背景变透明（保留原边框），不依赖背景图。
 // @author       djh2203
 // @match        https://chat.deepseek.com/*
@@ -507,8 +507,8 @@
 
             /* ========== AI 回复中的中英文括号着色（()（）[]【】），可在主题面板里关闭 ========== */
             ${isBracketGray() ? `
-            body .ds-markdown .dsr-bracket {
-                color: ${BRACKET_COLOR} !important;
+            ::highlight(dsr-bracket) {
+                color: ${BRACKET_COLOR};
             }` : ''}
 
             /* ========== 「输入框透明」开关 ========== */
@@ -1083,9 +1083,10 @@
 
     // ========== AI 回复括号着色 ==========
     // 把 .ds-markdown（AI 输出的 Markdown 区域）里成对的中英文小括号 ()、（）、
-    // 中英文中括号 []、【】连同括号内的文字一起包进 span.dsr-bracket，
-    // 由上面的 CSS 统一染成 #9C9C9C。未配对的括号只染括号本身。
-    // 代码块、行内代码、数学公式等区域不处理，避免破坏渲染与复制。
+    // 中英文中括号 []、【】连同括号内的文字标成 #9C9C9C。未配对的括号只染括号本身。
+    // 用 CSS Custom Highlight（Range + ::highlight()），完全不改 DOM —— DeepSeek 流式输出时
+    // React 会往它缓存的文本节点里写整段新文本，改 DOM 会和它打架，导致文字重复。
+    // 代码块、行内代码、数学公式等区域不处理。
     (function installBracketStyler() {
         'use strict';
 
@@ -1163,111 +1164,98 @@
             return flat;
         }
 
-        // 把文本节点中 [start, end] 这一段包进 span.dsr-bracket
-        function wrapInNode(node, start, end) {
-            let target = node;
-            if (start > 0) target = target.splitText(start);
-            const len = end - start + 1;
-            if (len < target.nodeValue.length) target.splitText(len);
-            const parent = target.parentNode;
-            if (!parent) return;
-            const span = document.createElement('span');
-            span.className = 'dsr-bracket';
-            parent.insertBefore(span, target);
-            span.appendChild(target);
-        }
-
-        // 从右往左应用区间，保证同一文本节点内的偏移效
-        function applyRanges(entries, ranges) {
-            for (let i = ranges.length - 1; i >= 0; i--) {
-                const range = ranges[i];
-                for (let k = entries.length - 1; k >= 0; k--) {
-                    const entry = entries[k];
-                    if (entry.end <= range.start || entry.start > range.end) continue;
-                    const start = Math.max(range.start, entry.start) - entry.start;
-                    const end = Math.min(range.end, entry.end - 1) - entry.start;
-                    wrapInNode(entry.node, start, end);
-                }
+        // ===== CSS Custom Highlight：只建 Range，不往 DOM 里插节点 =====
+        const HL_NAME = 'dsr-bracket';
+        let hl = null;
+        try {
+            if (typeof Highlight === 'function' && window.CSS && CSS.highlights) {
+                hl = new Highlight();
+                CSS.highlights.set(HL_NAME, hl);
             }
+        } catch (e) { hl = null; }
+        if (!hl) {
+            const opt = document.querySelector('.dsr-bracket-option');
+            if (opt) opt.title = '当前浏览器不支持 CSS Highlight，括号着色不会生效';
+        }
+        const scopeRanges = new Map();
+
+        function clearScopeHighlights(scope) {
+            if (!hl) return;
+            const ranges = scopeRanges.get(scope);
+            if (!ranges) return;
+            ranges.forEach((range) => hl.delete(range));
+            scopeRanges.delete(scope);
         }
 
-        // 只还原本处理单元自己生成的 span
-        function ownedSpans(scope) {
-            return Array.from(scope.querySelectorAll('.dsr-bracket')).filter((span) => {
-                return span.parentElement && findScope(span.parentElement) === scope;
-            });
+        function clearAllHighlights() {
+            if (hl) hl.clear();
+            scopeRanges.clear();
         }
 
-        function unwrapAll(scope) {
-            ownedSpans(scope).forEach((span) => {
-                if (span.isConnected) span.replaceWith(...Array.from(span.childNodes));
-            });
+        // 把 [start, end] 这段文字转成 Range（end 为闭区间）
+        function makeRange(entries, start, end) {
+            let first = null;
+            let last = null;
+            for (let i = 0; i < entries.length; i++) {
+                const entry = entries[i];
+                if (!first && start >= entry.start && start < entry.end) first = entry;
+                if (end >= entry.start && end < entry.end) { last = entry; break; }
+            }
+            if (!first || !last) return null;
+            const range = document.createRange();
+            range.setStart(first.node, start - first.start);
+            range.setEnd(last.node, end - last.start + 1);
+            return range;
         }
 
         function processScope(scope) {
-            if (!scope || !scope.isConnected) return;
+            if (!scope) return;
+            if (!scope.isConnected) { clearScopeHighlights(scope); return; }
+            clearScopeHighlights(scope);
+            if (!hl || !isBracketGray()) return;
             if (scope.closest(SKIP_SELECTOR)) return;
             if (!scope.closest('.ds-markdown')) return;
 
-            // 开关关闭：把已有的括号 span 还原成纯文本
-            if (!isBracketGray()) {
-                if (ownedSpans(scope).length) unwrapAll(scope);
-                scope.__dsrBracketSig = '';
-                scope.__dsrBracketSpanCount = 0;
-                return;
-            }
-
             const found = collect(scope);
-            const text = found.text;
-
-            if (!BRACKET_RE.test(text)) {
-                if (ownedSpans(scope).length) unwrapAll(scope);
-                scope.__dsrBracketSig = '';
-                scope.__dsrBracketSpanCount = 0;
-                return;
-            }
-
-            // 文字没变、包裹结构也还在 → 直接跳过，避免自己的改动反复触发自身
-            const spanCount = ownedSpans(scope).length;
-            if (scope.__dsrBracketSig === text && scope.__dsrBracketSpanCount === spanCount) return;
-
-            unwrapAll(scope);
-            const fresh = collect(scope);
-            if (!fresh.text) return;
-            applyRanges(fresh.entries, findRanges(fresh.text));
-            scope.__dsrBracketSig = fresh.text;
-            scope.__dsrBracketSpanCount = ownedSpans(scope).length;
+            if (!BRACKET_RE.test(found.text)) return;
+            const ranges = [];
+            findRanges(found.text).forEach((item) => {
+                const range = makeRange(found.entries, item.start, item.end);
+                if (!range) return;
+                ranges.push(range);
+                hl.add(range);
+            });
+            if (ranges.length) scopeRanges.set(scope, ranges);
         }
 
-        // 开关切换后：先接/断监听，再清缓存重算（关闭时会把已有 span 全部还原）
+        // 开关切换后：先接/断监听，再重算（关闭时把所有 Range 清掉）
         function refresh() {
             syncObserver();
+            if (!isBracketGray()) { clearAllHighlights(); return; }
             document.querySelectorAll('.ds-markdown').forEach((block) => {
                 const scopes = [block].concat(Array.from(block.querySelectorAll(SCOPE_SELECTOR)));
-                scopes.forEach((scope) => {
-                    scope.__dsrBracketSig = null;
-                    scope.__dsrBracketSpanCount = -1;
-                    processScope(scope);
-                });
+                scopes.forEach((scope) => { clearScopeTimer(scope); scheduleScope(scope); });
             });
         }
         refreshBrackets = refresh;
 
-        const pending = new Set();
-        let scheduled = false;
+        // 流式输出时文字每帧都在变，逐帧重建 Range 不值当；每段文字安静 QUIET_MS 后再重算。
+        // 这里只为省 CPU，不碰 DOM，所以中途停顿再继续也不会出问题。
+        const QUIET_MS = 400;
+        const scopeTimers = new WeakMap();
 
-        function flush() {
-            scheduled = false;
-            const items = Array.from(pending);
-            pending.clear();
-            items.forEach(processScope);
+        function clearScopeTimer(scope) {
+            const timer = scopeTimers.get(scope);
+            if (timer) { clearTimeout(timer); scopeTimers.delete(scope); }
         }
 
-        function schedule() {
-            if (scheduled) return;
-            scheduled = true;
-            // 合并同一帧内的多次流式更新，避免每条 token 都重排 DOM
-            requestAnimationFrame(flush);
+        function scheduleScope(scope) {
+            if (!scope) return;
+            clearScopeTimer(scope);
+            scopeTimers.set(scope, setTimeout(() => {
+                scopeTimers.delete(scope);
+                processScope(scope);
+            }, QUIET_MS));
         }
 
         // 把发生变化的节点归到它所属的处理单元（新插入的子树则整体扫描一遍）
@@ -1276,41 +1264,42 @@
             const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
             if (!el || typeof el.closest !== 'function') return;
             const scope = findScope(el);
-            if (scope) pending.add(scope);
+            if (scope) scheduleScope(scope);
             if (node.nodeType === Node.ELEMENT_NODE && node.querySelectorAll) {
-                node.querySelectorAll(SCOPE_SELECTOR).forEach((s) => pending.add(s));
+                node.querySelectorAll(SCOPE_SELECTOR).forEach((s) => scheduleScope(s));
             }
         }
 
         const mo = new MutationObserver((records) => {
-            let dirty = false;
             for (const r of records) {
                 if (r.type === 'characterData') {
                     queueScopes(r.target);
-                    dirty = true;
                 } else if (r.type === 'childList') {
-                    r.addedNodes.forEach((n) => {
-                        queueScopes(n);
-                        dirty = true;
+                    r.addedNodes.forEach((n) => queueScopes(n));
+                    if (!scopeRanges.size) continue; // 没有登记 Range 时不用扫被移除的子树
+                    // 节点被移除时顺手清掉它的 Range，避免来回切对话后越攒越多
+                    r.removedNodes.forEach((n) => {
+                        if (n.nodeType !== Node.ELEMENT_NODE) return;
+                        clearScopeHighlights(n);
+                        if (n.querySelectorAll) n.querySelectorAll(SCOPE_SELECTOR).forEach((s) => clearScopeHighlights(s));
                     });
                 }
             }
-            if (dirty && pending.size) schedule();
         });
 
         const MO_OPTS = { childList: true, subtree: true, characterData: true };
 
         // 开关关闭时不监听 DOM（否则每次变动都要逐块 querySelectorAll，纯属白做功）
         function syncObserver() {
-            if (document.body && isBracketGray()) mo.observe(document.body, MO_OPTS);
+            if (document.body && hl && isBracketGray()) mo.observe(document.body, MO_OPTS);
             else mo.disconnect();
         }
 
         function start() {
             syncObserver();
-            if (!document.body || !isBracketGray()) return;
+            if (!document.body || !hl || !isBracketGray()) return;
+            // 已有内容也走静默判定，省得一次性算一大堆
             queueScopes(document.body);
-            if (pending.size) flush();
         }
 
         if (document.body) {
