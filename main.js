@@ -1,12 +1,11 @@
 // ==UserScript==
 // @name         DeepSeek-Refined
 // @namespace    https://github.com/djh2203/DeepSeek-Refined
-// @version      2.0
-// @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关。
+// @version      2.2
+// @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关；其下方的「输入框透明」开关（默认开启）可单独让聊天输入框背景变透明（保留原边框），不依赖背景图。
 // @author       djh2203
 // @match        https://chat.deepseek.com/*
 // @icon         https://www.deepseek.com/favicon.ico
-// @grant        none
 // @downloadURL https://update.greasyfork.org/scripts/585012/DeepSeek-Refined.user.js
 // @updateURL https://update.greasyfork.org/scripts/585012/DeepSeek-Refined.meta.js
 // ==/UserScript==
@@ -333,6 +332,12 @@
         }
     }
 
+    // 「输入框透明」开关：与主题、括号着色、背景图都独立，默认关闭。
+    // 只清掉输入框容器的底色，边框/阴影仍由 DeepSeek 原样式提供。
+    const INPUT_TRANSPARENT_KEY = 'dsr_input_transparent';
+    const INPUT_TRANSPARENT_CLASS = 'dsr-input-transparent';
+    const INPUT_BOX_CLASS = 'dsr-input-box';
+
     // ========== 由调色板生成 CSS ==========
     function buildCSS(theme) {
         const L = theme.light;
@@ -505,6 +510,29 @@
             body .ds-markdown .dsr-bracket {
                 color: ${BRACKET_COLOR} !important;
             }` : ''}
+
+            /* ========== 「输入框透明」开关 ========== */
+            /* .aaff8b8f 是当前版本 DeepSeek 的输入框卡片类名，.dsr-input-box 是脚本
+               按几何位置动态打上去的标记（哈希类名每次发版都会变，所以要两条腿走路）。
+               只清底色/背景图/磨砂，边框、圆角、阴影、文字都不动。
+               伪元素也要清：DeepSeek 的玻璃底色有几版是画在 ::before 上的 */
+            body.dsr-input-transparent .aaff8b8f,
+            body.dsr-input-transparent .aaff8b8f::before,
+            body.dsr-input-transparent .aaff8b8f::after,
+            body.dsr-input-transparent ._77cefa5,
+            body.dsr-input-transparent .dsr-input-box,
+            body.dsr-input-transparent .dsr-input-box::before,
+            body.dsr-input-transparent .dsr-input-box::after,
+            /* 纯 CSS 兜底：靠结构关系找「包着输入框的外壳」和它再上一层（底部栏），
+               即使 JS 的几何定位没命中也能生效；._77cefa5 是输入框卡片本身 */
+            body.dsr-input-transparent div:has(> ._77cefa5),
+            body.dsr-input-transparent div:has(> div > ._77cefa5) {
+                background: transparent !important;
+                background-color: transparent !important;
+                background-image: none !important;
+                -webkit-backdrop-filter: none !important;
+                backdrop-filter: none !important;
+            }
 
             /* 标题左侧竖条 */
             .ds-markdown h1, .ds-markdown h2, .ds-markdown h3,
@@ -713,6 +741,8 @@
 
     // 由括号着色模块在初始化时注入，用于切换开关后立即重算
     let refreshBrackets = null;
+    // 由背景图模块注入：切换「输入框透明」时重算背景图那份 CSS
+    let refreshBgCss = null;
 
     function getThemeName() {
         try {
@@ -742,6 +772,229 @@
         const opt = document.querySelector('.dsr-bracket-option');
         if (opt) opt.classList.toggle('active', enabled);
         if (typeof refreshBrackets === 'function') refreshBrackets();
+    }
+
+    function isInputTransparent() {
+        try {
+            const saved = localStorage.getItem(INPUT_TRANSPARENT_KEY);
+            if (saved === null) return true;
+            return saved === '1';
+        } catch (e) {
+            return true;
+        }
+    }
+
+    // 计算样式的 backgroundColor 可能是 rgb() / rgba() / color(srgb ...) / transparent
+    function colorAlpha(color) {
+        if (!color || color === 'transparent' || color === 'none') return 0;
+        const m = /^rgba?\(([^)]+)\)$/i.exec(color.trim());
+        if (!m) return 1;
+        const parts = m[1].split(/[,/\s]+/).filter(Boolean).map(parseFloat);
+        if (parts.length < 4) return 1;
+        return isNaN(parts[3]) ? 1 : parts[3];
+    }
+
+    // 找聊天输入框：页面上可能有多个输入类节点，取最靠屏幕下方、尺寸正常的那一个
+    // （textarea / contenteditable / role=textbox 都算，兼容 DeepSeek 换实现）
+    function findComposerInput() {
+        const nodes = document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]');
+        let best = null;
+        let bestBottom = -1;
+        for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (!el.getClientRects().length) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 40 || r.height < 10) continue;
+            // contenteditable 可能套在 textarea 外层，取最内层的那个
+            if (el.querySelector('textarea, [contenteditable="true"], [role="textbox"]')) continue;
+            if (r.bottom > bestBottom) {
+                bestBottom = r.bottom;
+                best = el;
+            }
+        }
+        return best;
+    }
+
+    // 输入框「透视」：从输入框往上整条祖先链都算一遍，谁画了实色底就把谁打通。
+    // 只清输入框本身没用 —— 背景图挂在 body::after(z-index:-1) 上，
+    // 输入框下面还有聊天容器在画实色，透出来的是那层容器，不是图。
+    // DeepSeek 当前版本的输入框外壳 / 卡片类名，只当首选，哈希变了也能靠几何命中
+    const KNOWN_BOX_SELECTOR = '.aaff8b8f, ._77cefa5';
+
+    // 判断某个节点原本有没有画底色。注意：一旦被我们清过，computed 就是透明了，
+    // 所以要靠「已带标记」反推，否则每轮扫描都会把自己清过的节点判成“没底色”，
+    // 造成 打标记→摘标记→再打标记 的震荡（最后停在哪层纯看运气）
+    function paintedBefore(el) {
+        if (el.classList.contains(INPUT_BOX_CLASS)) return true;
+        const cs = getComputedStyle(el);
+        return colorAlpha(cs.backgroundColor) > 0.02 ||
+            (cs.backgroundImage && cs.backgroundImage !== 'none');
+    }
+
+    function collectInputBoxes() {
+        const list = [];
+        const add = (el) => {
+            if (el && list.indexOf(el) === -1) list.push(el);
+        };
+        const ta = findComposerInput();
+        if (!ta) return list;
+
+        // 首选：已知的卡片类名，命中就用它兜住（哪怕它的底色是画在伪元素上）
+        const known = typeof ta.closest === 'function' ? ta.closest(KNOWN_BOX_SELECTOR) : null;
+        add(known);
+
+        // 整条祖先链（不再限制高度）：最近三层无条件打通（框体/外壳/底部栏），
+        // 更上层只清「原本画了实色底」的，一起清掉才能真正露出背景图
+        let el = ta.parentElement;
+        let depth = 0;
+        while (el && el !== document.body && el !== document.documentElement && depth < 14) {
+            const r = el.getBoundingClientRect();
+            if (r.height > 0 && r.width > 40 && (depth < 3 || paintedBefore(el))) {
+                add(el);
+            }
+            el = el.parentElement;
+            depth++;
+        }
+
+        // 兄弟遮罩：底部渐隐 / 磨砂层通常不是输入框的祖先，而是和它同级的
+        // 不接收鼠标事件的装饰层。从输入框往上 6 层，把每层的兄弟里「跟输入框
+        // 区域重叠、画了渐变或实色、且 pointer-events:none」的一起清掉
+        const ir = ta.getBoundingClientRect();
+        let node = ta.parentElement;
+        let lvl = 0;
+        while (node && node !== document.body && lvl < 6) {
+            const parent = node.parentElement;
+            if (!parent) break;
+            const kids = parent.children;
+            for (let i = 0; i < kids.length; i++) {
+                const sib = kids[i];
+                if (sib === node || sib.contains(ta)) continue;
+                const sr = sib.getBoundingClientRect();
+                if (!sr.width || !sr.height || sr.height > 400) continue;
+                const near = sr.right > ir.left && sr.left < ir.right &&
+                    sr.bottom > ir.top - 140 && sr.top < ir.bottom + 140;
+                if (!near) continue;
+                const scs = getComputedStyle(sib);
+                if (scs.pointerEvents !== 'none') continue;
+                if (!paintedBefore(sib)) continue;
+                add(sib);
+            }
+            node = parent;
+            lvl++;
+        }
+
+        // 兜底：一个都没命中（底色画在伪元素 / 变量解析失败），取最靠近输入框的两层
+        if (!list.length) {
+            el = ta.parentElement;
+            for (let i = 0; i < 2 && el && el !== document.body; i++, el = el.parentElement) add(el);
+        }
+
+        // 有些版本把底色画在「几乎盖满整个框」的子层上（不是 textarea 的祖先），
+        // 按覆盖面积补一刀：宽高都占 90% 以上、且自己画了底色的子节点也算
+        const extra = [];
+        for (let i = 0; i < list.length; i++) {
+            const box = list[i];
+            const br = box.getBoundingClientRect();
+            if (!br.width || !br.height) continue;
+            const kids = box.children;
+            for (let j = 0; j < kids.length; j++) {
+                const kid = kids[j];
+                if (!kid.getClientRects().length) continue;
+                const kr = kid.getBoundingClientRect();
+                if (kr.width < br.width * 0.9 || kr.height < br.height * 0.9) continue;
+                if (paintedBefore(kid)) extra.push(kid);
+            }
+        }
+        for (let i = 0; i < extra.length; i++) {
+            if (list.indexOf(extra[i]) === -1) list.push(extra[i]);
+        }
+        return list;
+    }
+
+    // 打/摘标记。节点没变就跳过，避免流式输出时反复触发样式重算
+
+    // 用内联 !important 兜底：脚本自己的 `#root > div { background: inherit !important }`
+    // 是 id 级优先级，普通 class 规则压不住，必须走内联才稳
+    const BOX_INLINE_PROPS = ['background', 'background-color', 'background-image', '-webkit-backdrop-filter', 'backdrop-filter'];
+
+    function tagInputBox(el) {
+        if (!el.__dsrBoxStyle) {
+            const saved = {};
+            for (let i = 0; i < BOX_INLINE_PROPS.length; i++) {
+                const p = BOX_INLINE_PROPS[i];
+                saved[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)];
+            }
+            el.__dsrBoxStyle = saved;
+        }
+        el.classList.add(INPUT_BOX_CLASS);
+        el.style.setProperty('background', 'transparent', 'important');
+        el.style.setProperty('background-color', 'transparent', 'important');
+        el.style.setProperty('background-image', 'none', 'important');
+        el.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
+        el.style.setProperty('backdrop-filter', 'none', 'important');
+    }
+
+    function untagInputBox(el) {
+        el.classList.remove(INPUT_BOX_CLASS);
+        const saved = el.__dsrBoxStyle;
+        if (!saved) return;
+        for (let i = 0; i < BOX_INLINE_PROPS.length; i++) {
+            const p = BOX_INLINE_PROPS[i];
+            const v = saved[p];
+            if (v && v[0]) el.style.setProperty(p, v[0], v[1] || '');
+            else el.style.removeProperty(p);
+        }
+        delete el.__dsrBoxStyle;
+    }
+
+    function applyInputBoxTags() {
+        const prev = document.querySelectorAll('.' + INPUT_BOX_CLASS);
+        const next = isInputTransparent() ? collectInputBoxes() : [];
+
+        let same = prev.length === next.length;
+        if (same) {
+            for (let i = 0; i < next.length; i++) {
+                if (Array.prototype.indexOf.call(prev, next[i]) === -1) { same = false; break; }
+            }
+            // 站点若把内联样式整段重写掉，这里能发现并重新打一遍
+            if (same) {
+                for (let i = 0; i < next.length; i++) {
+                    if (next[i].style.getPropertyPriority('background-color') !== 'important') { same = false; break; }
+                }
+            }
+        }
+        if (same) return;
+
+        for (let i = 0; i < prev.length; i++) untagInputBox(prev[i]);
+        for (let i = 0; i < next.length; i++) tagInputBox(next[i]);
+    }
+
+    // React 会换掉输入区节点，低频重扫一次即可（只在开关打开时跑）
+    let inputBoxScanTimer = null;
+    function scheduleInputBoxScan() {
+        if (inputBoxScanTimer || !isInputTransparent()) return;
+        inputBoxScanTimer = setTimeout(() => {
+            inputBoxScanTimer = null;
+            applyInputBoxTags();
+        }, 400);
+    }
+
+    function applyInputTransparent(enabled) {
+        const body = document.body;
+        if (body) body.classList.toggle(INPUT_TRANSPARENT_CLASS, enabled);
+        // 开关关掉时 collectInputBoxes 返回空列表，这里会顺手把旧标记全部摘掉
+        applyInputBoxTags();
+    }
+
+    function setInputTransparent(enabled) {
+        try {
+            localStorage.setItem(INPUT_TRANSPARENT_KEY, enabled ? '1' : '0');
+        } catch (e) { /* ignore */ }
+        applyInputTransparent(enabled);
+        const opt = document.querySelector('.dsr-input-option');
+        if (opt) opt.classList.toggle('active', enabled);
+        // 背景图模块那份 CSS 里也有一条随开关走的规则，必须一起重算
+        if (typeof refreshBgCss === 'function') refreshBgCss();
     }
 
     function createThemePicker() {
@@ -791,6 +1044,19 @@
         });
         menu.appendChild(bracketOpt);
 
+        // 「输入框透明」开关：紧跟在「括号灰色」下方，同样与主题独立
+        const inputOpt = document.createElement('div');
+        inputOpt.className = 'dsr-theme-option dsr-input-option';
+        inputOpt.title = '聊天输入框背景是否透明（保留边框与阴影）';
+        inputOpt.innerHTML = '<span>输入框透明</span><span class="dsr-check">✓</span>';
+        if (isInputTransparent()) inputOpt.classList.add('active');
+        inputOpt.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setInputTransparent(!isInputTransparent());
+            // 同样不关闭面板，方便和主题、括号着色一起切换
+        });
+        menu.appendChild(inputOpt);
+
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             picker.classList.toggle('open');
@@ -809,6 +1075,14 @@
     const style = document.createElement('style');
     style.textContent = buildCSS(THEMES[getThemeName()]);
     document.head.appendChild(style);
+    // 读出「输入框透明」开关的保存值（默认开启），先给输入框打上标记
+    applyInputTransparent(isInputTransparent());
+    // 输入区是 React 渲染的，节点被换掉后需要重新标记；防抖 400ms，不跟着每一次 DOM 变动跑
+    let inputBoxObserver = null;
+    try {
+        inputBoxObserver = new MutationObserver(scheduleInputBoxScan);
+        inputBoxObserver.observe(document.body, { childList: true, subtree: true });
+    } catch (e) { /* ignore */ }
     createThemePicker();
 
     // ========== AI 回复括号着色 ==========
@@ -1142,7 +1416,7 @@
 
         // ---------- 替换逻辑 ----------
         // 需要排除的区域：脚本自身 UI、输入框、代码/脚本、可编辑区。一次 closest 走完，不必分离多次
-        const EXCLUDE_SELECTOR = '.dsr-replacer, .dsr-theme-picker, .ds-copy-toast, script, style, noscript, textarea, input, select, option, [contenteditable="true"]';
+        const EXCLUDE_SELECTOR = '.dsr-replacer, .dsr-theme-picker, .dsr-acct-rows, .ds-copy-toast, [data-dsr-pf-name], script, style, noscript, textarea, input, select, option, [contenteditable="true"]';
 
         function isExcluded(el) {
             if (!el) return true;
@@ -1274,11 +1548,12 @@
                 width: 36px; height: 36px; border-radius: 50%;
                 border: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12));
                 background: var(--dsw-alias-bg-layer-3, #ffffff);
-                color: var(--dsw-alias-brand-primary, #793f82);
+                color: #000;
                 cursor: pointer; display: flex; align-items: center; justify-content: center;
                 box-shadow: 0 2px 10px rgba(0,0,0,.2);
                 z-index: 2147483000; transition: transform .15s ease;
             }
+            body[data-ds-dark-theme] .dsr-replacer-btn { color: #fff; }
             .dsr-replacer-btn:hover { transform: scale(1.08); }
             .dsr-replacer-btn svg { width: 18px; height: 18px; }
             .dsr-replacer-panel {
@@ -1728,6 +2003,7 @@
             position: 'center center', // 九宫格位置
             flipX: false,
             flipY: false,
+            hidden: false,             // true = 保留图片但关闭页面背景显示
         };
 
         // 任何要拼进 CSS 的值都必须走白名单，绝不能把 localStorage 里的任意字符串直接塞进样式
@@ -1784,6 +2060,7 @@
                 position: pickEnum(obj.position, POSITION_VALUES, BG_CFG_DEFAULT.position),
                 flipX: toBool(obj.flipX),
                 flipY: toBool(obj.flipY),
+                hidden: toBool(obj.hidden),
             };
         }
 
@@ -1916,7 +2193,7 @@
             const blur = clampNumber(cfg.blur, 0, 30, 0);
             const opacity = clampNumber(cfg.opacity, 0, 100, 100) / 100;
             const spread = blur > 0 ? Math.ceil(blur * 2 + 6) : 0; // 模糊向外扩散，层要外扩
-            const has = !!bgImageUrl;
+            const has = !!bgImageUrl && !cfg.hidden;
             const fit = pickEnum(cfg.fit, FIT_VALUES, 'cover');
             const position = pickEnum(cfg.position, POSITION_VALUES, 'center center');
 
@@ -1938,6 +2215,59 @@
                 --dsw-alias-bg-base: transparent;
                 --dsw-alias-bg-layer-1: transparent;
                 --dsw-specific-sidebar-fill: transparent;
+            }
+            /* 侧边栏容器/滚动区透明，避免折叠栏、历史骨架露出主题底色 */
+            ._6ffc3c9,
+            .dc04ec1d ._6ffc3c9,
+            .dc04ec1d,
+            .dc04ec1d .b8812f16,
+            body[data-ds-dark-theme] .dc04ec1d .b8812f16,
+            .dc04ec1d ._3586175,
+            .dc04ec1d ._6d215eb,
+            .dc04ec1d .ds-scroll-area,
+            .dc04ec1d .ds-scroll-area__content,
+            .dc04ec1d .ds-scroll-area__gutters {
+                background: transparent !important;
+                background-color: transparent !important;
+            }
+            ._6ffc3c9,
+            .dc04ec1d ._6ffc3c9,
+            .dc04ec1d,
+            .dc04ec1d .b8812f16,
+            .dc04ec1d ._3586175,
+            .dc04ec1d ._6d215eb,
+            .dc04ec1d .ds-scroll-area,
+            .dc04ec1d .ds-scroll-area__content,
+            .dc04ec1d .ds-scroll-area__gutters {
+                --dsw-specific-sidebar-fill: transparent !important;
+            }
+            /* 聊天输入框是否透明交给「输入框透明」开关决定：
+               之前这里写死成透明，只要设了背景图，开关就永远没有效果 */
+            ${isInputTransparent() ? `
+            ._77cefa5 {
+                background: transparent !important;
+                background-color: transparent !important;
+                -webkit-backdrop-filter: none;
+                backdrop-filter: none;
+            }` : ''}
+            /* 开启新对话按钮透明，保留胶囊轮廓/高光 */
+            ._5a8ac7a {
+                background: transparent !important;
+                background-color: transparent !important;
+            }
+            /* 系统设置弹窗：磨砂玻璃，保留边框与阴影 */
+            .ds-modal-content:has(.d316d158) {
+                --dsl-modal-content-color: transparent;
+                background:
+                    linear-gradient(180deg,
+                        color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent) 0%,
+                        color-mix(in srgb, var(--dsw-alias-bg-layer-2) 35%, transparent) 100%) !important;
+                background-color: transparent !important;
+                -webkit-backdrop-filter: blur(12px) saturate(1.12);
+                backdrop-filter: blur(12px) saturate(1.12);
+                box-shadow:
+                    inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-border-inverted) 55%, transparent),
+                    0 24px 70px rgba(0, 0, 0, .28) !important;
             }
             body::after {
                 content: "";
@@ -1962,8 +2292,28 @@
             .dsr-bg-title { font-size:11px; letter-spacing:0.04em; opacity:0.5; padding-bottom:2px; }
             .dsr-bg-row { display:flex; align-items:center; gap:8px; white-space:nowrap; }
             .dsr-bg-label { flex:0 0 48px; opacity:0.8; }
-            .dsr-bg-thumb { flex:0 0 30px; width:30px; height:22px; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; background-color:var(--dsw-alias-bg-layer-2); background-size:cover; background-position:center; background-repeat:no-repeat; box-sizing:border-box; }
+            .dsr-bg-thumb { flex:0 0 30px; position:relative; width:30px; height:22px; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; background-color:var(--dsw-alias-bg-layer-2); background-size:cover; background-position:center; background-repeat:no-repeat; background-origin:border-box; box-sizing:border-box; overflow:hidden; }
             .dsr-bg-thumb.is-empty { border-style:dashed; opacity:0.6; }
+            /* 悬停/隐藏态遮罩：仅在有图时变暗 */
+            .dsr-bg-thumb:not(.is-empty)::before { content:""; position:absolute; inset:0; background:rgba(0,0,0,0.55); opacity:0; transition:opacity .16s ease; pointer-events:none; }
+            .dsr-bg-thumb:not(.is-empty):hover::before,
+            .dsr-bg-thumb.is-hidden::before { opacity:1; }
+            /* 缩略图上的睁眼/闭眼切换按钮：悬停或已隐藏时可见 */
+            .dsr-bg-eye { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:0; border:0; background:transparent; color:#fff; cursor:pointer; opacity:0; transition:opacity .16s ease; }
+            .dsr-bg-thumb:not(.is-empty):hover .dsr-bg-eye,
+            .dsr-bg-thumb.is-hidden .dsr-bg-eye,
+            .dsr-bg-eye:focus-visible { opacity:1; }
+            .dsr-bg-eye:focus-visible { outline:1px solid rgba(255,255,255,0.85); outline-offset:-2px; }
+            .dsr-bg-eye svg { width:13px; height:13px; display:block; filter:drop-shadow(0 1px 2px rgba(0,0,0,0.55)); }
+            .dsr-bg-eye .dsr-eye-off { display:none; }
+            .dsr-bg-thumb.is-hidden .dsr-bg-eye .dsr-eye-on { display:none; }
+            .dsr-bg-thumb.is-hidden .dsr-bg-eye .dsr-eye-off { display:block; }
+            .dsr-bg-thumb.is-empty .dsr-bg-eye { display:none; }
+            /* 触屏无 hover：图标常显，保证可点击 */
+            @media (hover: none) {
+                .dsr-bg-eye { opacity:1; }
+                .dsr-bg-eye svg { background:rgba(0,0,0,0.35); border-radius:50%; padding:2px; box-sizing:content-box; }
+            }
             .dsr-bg-pick, .dsr-bg-reset { padding:2px 8px; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; background:transparent; color:inherit; font-size:11px; line-height:1.7; cursor:pointer; opacity:0.78; white-space:nowrap; }
             .dsr-bg-pick { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
             .dsr-bg-reset { margin-left:auto; }
@@ -1988,6 +2338,8 @@
         }
 
         function rebuild() { bgStyle.textContent = buildBgCSS(); }
+        // 供「输入框透明」开关调用：背景图那份 CSS 里有一段随开关变化的规则
+        refreshBgCss = rebuild;
 
         // 拖滑块会连续触发，合并成一次刷新；带兜底定时器防 rAF 被后台节流
         let rebuildPending = false;
@@ -2024,8 +2376,24 @@
             const thumb = document.createElement('div');
             thumb.className = 'dsr-bg-thumb is-empty';
             thumb.title = '当前背景图';
-            thumb.setAttribute('role', 'img');
-            thumb.setAttribute('aria-label', '未选择背景图');
+            // 缩略图上的显隐切换：睁眼 = 背景正在显示，闭眼 = 背景已关闭
+            const eyeBtn = document.createElement('button');
+            eyeBtn.type = 'button';
+            eyeBtn.className = 'dsr-bg-eye';
+            eyeBtn.title = '隐藏背景图';
+            eyeBtn.setAttribute('aria-label', '隐藏背景图');
+            eyeBtn.innerHTML = `
+                <svg class="dsr-eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg class="dsr-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                </svg>`;
+            thumb.appendChild(eyeBtn);
             const pickBtn = document.createElement('button');
             pickBtn.type = 'button';
             pickBtn.className = 'dsr-bg-pick';
@@ -2154,10 +2522,14 @@
             function syncUI() {
                 const cfg = getBgCfg();
                 const has = !!bgImageUrl;
+                const isHidden = has && cfg.hidden;
                 box.classList.toggle('is-default', !has);
                 thumb.classList.toggle('is-empty', !has);
+                thumb.classList.toggle('is-hidden', isHidden);
                 thumb.style.backgroundImage = has ? `url("${bgImageUrl}")` : '';
-                thumb.setAttribute('aria-label', has ? '当前背景图缩略图' : '未选择背景图');
+                eyeBtn.disabled = !has;
+                eyeBtn.title = isHidden ? '显示背景图' : '隐藏背景图';
+                eyeBtn.setAttribute('aria-label', isHidden ? '显示背景图' : '隐藏背景图');
                 opacityInput.value = String(cfg.opacity);
                 opacityVal.textContent = Math.round(cfg.opacity) + '%';
                 blurInput.value = String(cfg.blur);
@@ -2173,11 +2545,22 @@
                 flipYBtn.disabled = !has;
                 resetBtn.disabled = !has;
                 note.textContent = has
-                    ? '当前：' + FIT_LABELS[cfg.fit] + '；不透明度越低主题底色透出越多'
+                    ? (isHidden
+                        ? '背景图已隐藏，页面恢复主题底色；点击缩略图上的眼睛图标可重新显示'
+                        : '当前：' + FIT_LABELS[cfg.fit] + '；不透明度越低主题底色透出越多')
                     : '未选图片时背景跟随主题，支持 jpg / png / webp / gif';
             }
             bgSyncUI = syncUI;
             syncUI();
+
+            // 点击缩略图上的眼睛：只切换「页面是否显示背景图」，图片本身仍保留在 IndexedDB
+            eyeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (!bgImageUrl) return;
+                saveBgCfg({ hidden: !getBgCfg().hidden });
+                syncUI();
+                rebuild();
+            });
 
             opacityInput.addEventListener('input', () => {
                 opacityVal.textContent = opacityInput.value + '%';
@@ -2227,6 +2610,8 @@
                     note.textContent = '只支持图片文件（jpg / png / webp / gif）';
                     return;
                 }
+                // 选了新图默认立刻显示，避免停留在上一次的隐藏状态
+                saveBgCfg({ hidden: false });
                 // 先立即上图（原图 objectURL，零等待），再异步压缩落盘
                 setBgImageUrl(URL.createObjectURL(file));
                 syncUI();
@@ -2246,6 +2631,7 @@
             });
             resetBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                saveBgCfg({ hidden: false });
                 dbDelImage().catch(() => { /* ignore */ });
                 markHasImage(false);
                 setBgImageUrl('');
@@ -2279,6 +2665,998 @@
                 }).catch(() => { /* 无痕模式等场景 IndexedDB 不可用，静默降级为跟随主题 */ });
             } catch (e) { /* ignore */ }
         })();
+    })();
+
+    // ====================================================================
+    // 个人资料模块（仅本机显示）
+    // --------------------------------------------------------------------
+    // DeepSeek 服务端不提供头像 / 昵称编辑，本模块只覆盖当前浏览器的显示：
+    //   1. 在「系统设置 → 账号管理」面板最上面注入「头像」「名称」两行；
+    //   2. 头像压缩成 192×192 的 data URL，与昵称一起存 localStorage；
+    //   3. 通过脱敏邮箱定位左下角账号行，替换显示的昵称和字母头像；
+    //   4. 跳过弹窗里的真实邮箱，不上传任何数据；
+    //   5. 头像只能从本地选择图片，不接入任何第三方头像接口。
+    // ====================================================================
+    (function installProfileEditor() {
+        'use strict';
+
+        const STORE_KEY = 'dsr_profile_v1';
+        const TAB_LABELS = ['通用设置', '账号管理', '数据管理', '服务协议'];
+        const DEFAULT_PROFILE = { enabled: true, name: '', avatar: '' };
+        const MASKED_EMAIL = /^\s*([A-Za-z0-9._%+-]*[*•·]{2,}[A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\s*(?:…|\.{3})?\s*$/;
+        const XPATH_MASKED = "//text()[contains(., '@') and (contains(., '*') or contains(., '•') or contains(., '·'))]";
+        const SKIP_SELECTOR = '.ds-modal-content, .dsr-acct-rows, .dsr-theme-picker, .dsr-replacer, .ds-copy-toast, textarea, input, select, [contenteditable=""], [contenteditable="true"], [data-dsr-pf-name]';
+
+        let profile = loadProfile();
+        let rowsEl = null;
+        let nameEditing = false;
+        let avatarBusy = false;
+        let tabIntentSeq = 0;
+        let navObserver = null;
+        let observedNav = null;
+        let syncingHost = false;
+        let scheduled = false;
+
+        // ---------- 存储 ----------
+        function normalizeProfile(raw) {
+            const o = raw && typeof raw === 'object' ? raw : {};
+            let name = typeof o.name === 'string' ? o.name.replace(/\s+/g, ' ').trim() : '';
+            if (name.length > 24) name = name.slice(0, 24);
+            const avatarValue = typeof o.avatar === 'string' ? o.avatar : '';
+            const avatar = /^data:image\//i.test(avatarValue) || /^https?:\/\//i.test(avatarValue)
+                ? avatarValue
+                : '';
+            return {
+                enabled: o.enabled !== false,
+                name: name,
+                avatar: avatar,
+            };
+        }
+
+        function loadProfile() {
+            try {
+                const raw = localStorage.getItem(STORE_KEY);
+                return normalizeProfile(raw ? JSON.parse(raw) : null);
+            } catch (e) {
+                return Object.assign({}, DEFAULT_PROFILE);
+            }
+        }
+
+        function persistProfile() {
+            try {
+                localStorage.setItem(STORE_KEY, JSON.stringify(profile));
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        // ---------- 应用到头像 / 昵称 ----------
+        function notify(message) {
+            if (typeof showToast !== 'function') return;
+            try { showToast(message); } catch (e) { /* ignore */ }
+        }
+
+        function cssUrl(url) {
+            return 'url("' + String(url)
+                .replace(/\\/g, '\\\\')
+                .replace(/"/g, '\\"')
+                .replace(/[\r\n]/g, '') + '")';
+        }
+
+        function isRoundish(el, rect, cs) {
+            const raw = cs.borderRadius || '';
+            const half = Math.min(rect.width, rect.height) / 2;
+            const tokens = raw.split(/[\s/]+/).filter(Boolean);
+            for (let i = 0; i < tokens.length; i++) {
+                const token = tokens[i];
+                const value = parseFloat(token);
+                if (!Number.isFinite(value)) continue;
+                if (token.indexOf('%') !== -1) {
+                    if (value >= 40) return true;
+                } else if (value >= half - 2) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function isAvatarCandidate(el, anchorRect) {
+            if (!el || !anchorRect) return false;
+            if (el === document.body || el === document.documentElement) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 16 || rect.height < 16) return false;
+            if (rect.width > 128 || rect.height > 128) return false;
+            if (Math.abs(rect.width - rect.height) > Math.max(3, rect.width * 0.18)) return false;
+            if (rect.left > anchorRect.left + 2) return false;
+            const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+            const centerY = rect.top + rect.height / 2;
+            if (Math.abs(centerY - anchorCenterY) > Math.max(18, anchorRect.height)) return false;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+            return isRoundish(el, rect, cs);
+        }
+
+        function findAvatar(scope, anchorEl) {
+            if (!scope || !anchorEl) return null;
+            const anchorRect = anchorEl.getBoundingClientRect();
+            if (!anchorRect.width && !anchorRect.height) return null;
+
+            // 当前版本的稳定类名；类名改版后走下面的几何查找
+            const exact = scope.querySelector('.ede5bc47');
+            if (exact && isAvatarCandidate(exact, anchorRect)) return exact;
+
+            let best = null;
+            let bestScore = Infinity;
+            let node = scope;
+            for (let depth = 0; depth < 3 && node && node !== document.body; depth++, node = node.parentElement) {
+                const candidates = node.querySelectorAll('div, span, img, i, button, a');
+                for (let i = 0; i < candidates.length; i++) {
+                    const el = candidates[i];
+                    if (el === anchorEl || el.contains(anchorEl) || anchorEl.contains(el)) continue;
+                    if (!isAvatarCandidate(el, anchorRect)) continue;
+                    const text = (el.textContent || '').trim();
+                    if (el.tagName !== 'IMG' && text.length > 2) continue;
+                    const rect = el.getBoundingClientRect();
+                    const centerY = rect.top + rect.height / 2;
+                    const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+                    const gap = anchorRect.left - rect.right;
+                    const score = Math.abs(centerY - anchorCenterY) * 4 + Math.abs(gap) + Math.max(0, 40 - rect.width);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = el;
+                    }
+                }
+                if (best) break;
+            }
+            return best;
+        }
+
+        function findAccountRow(anchorEl) {
+            if (!anchorEl) return null;
+            if (anchorEl.closest('.ds-modal-content')) return null;
+            let el = anchorEl;
+            for (let depth = 0; depth < 4 && el && el !== document.body; depth++, el = el.parentElement) {
+                const avatar = findAvatar(el, anchorEl);
+                if (avatar) return { row: el, avatar: avatar };
+            }
+            return null;
+        }
+
+        function collectAnchors() {
+            const anchors = [];
+            if (!document.body) return anchors;
+            let snapshot = null;
+            try {
+                snapshot = document.evaluate(XPATH_MASKED, document.body, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+            } catch (e) {
+                snapshot = null;
+            }
+            if (snapshot) {
+                for (let i = 0; i < snapshot.snapshotLength; i++) {
+                    const node = snapshot.snapshotItem(i);
+                    if (!node || !node.nodeValue) continue;
+                    if (!MASKED_EMAIL.test(node.nodeValue)) continue;
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest(SKIP_SELECTOR)) continue;
+                    anchors.push({ node: node, el: parent });
+                }
+            }
+            // 昵称替换后，用昵称 span 作为锚点继续维护头像
+            const names = document.querySelectorAll('[data-dsr-pf-name]');
+            for (let i = 0; i < names.length; i++) {
+                const span = names[i];
+                if (span.closest('.ds-modal-content')) continue;
+                anchors.push({ span: span, el: span.parentElement || span });
+            }
+            return anchors;
+        }
+
+        function applyAvatar(el) {
+            if (!el || !profile.avatar) return;
+            const src = profile.avatar;
+
+            if (el.tagName === 'IMG') {
+                if (el.getAttribute('data-dsr-pf-avatar-src') === src && el.getAttribute('src') === src) return;
+                if (!el.hasAttribute('data-dsr-pf-orig-src')) {
+                    el.setAttribute('data-dsr-pf-orig-src', el.getAttribute('src') || '');
+                }
+                el.setAttribute('src', src);
+                el.style.objectFit = 'cover';
+                el.setAttribute('data-dsr-pf-avatar', '1');
+                el.setAttribute('data-dsr-pf-avatar-src', src);
+                return;
+            }
+
+            const current = el.style.backgroundImage || '';
+            if (el.getAttribute('data-dsr-pf-avatar-src') === src && current && current !== 'none') return;
+            if (!el.hasAttribute('data-dsr-pf-orig-style')) {
+                el.setAttribute('data-dsr-pf-orig-style', el.getAttribute('style') || '');
+            }
+            el.style.backgroundImage = cssUrl(src);
+            el.style.backgroundSize = 'cover';
+            el.style.backgroundPosition = 'center center';
+            el.style.backgroundRepeat = 'no-repeat';
+            el.style.color = 'transparent';
+            el.setAttribute('data-dsr-pf-avatar', '1');
+            el.setAttribute('data-dsr-pf-avatar-src', src);
+
+            const children = el.querySelectorAll('*');
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i];
+                if (!child.hasAttribute('data-dsr-pf-child-style')) {
+                    child.setAttribute('data-dsr-pf-child-style', child.getAttribute('style') || '');
+                }
+                child.style.visibility = 'hidden';
+            }
+        }
+
+        function replaceNameNode(node) {
+            if (!profile.name) return null;
+            const value = node.nodeValue;
+            const match = MASKED_EMAIL.exec(value);
+            if (!match) return null;
+            const email = match[1];
+            const start = match.index + match[0].indexOf(email);
+            const end = start + email.length;
+
+            const span = document.createElement('span');
+            span.setAttribute('data-dsr-pf-name', '1');
+            span.setAttribute('data-dsr-pf-orig', email);
+            span.textContent = profile.name;
+            span.style.font = 'inherit';
+            span.style.color = 'inherit';
+            span.style.letterSpacing = 'inherit';
+
+            const fragment = document.createDocumentFragment();
+            if (start > 0) fragment.appendChild(document.createTextNode(value.slice(0, start)));
+            fragment.appendChild(span);
+            if (end < value.length) fragment.appendChild(document.createTextNode(value.slice(end)));
+            node.parentNode.replaceChild(fragment, node);
+            return span;
+        }
+
+        function restoreNames() {
+            const spans = document.querySelectorAll('[data-dsr-pf-name]');
+            for (let i = 0; i < spans.length; i++) {
+                const span = spans[i];
+                const original = span.getAttribute('data-dsr-pf-orig') || '';
+                span.replaceWith(document.createTextNode(original));
+            }
+        }
+
+        function restoreAvatars() {
+            const avatars = document.querySelectorAll('[data-dsr-pf-avatar]');
+            for (let i = 0; i < avatars.length; i++) {
+                const el = avatars[i];
+                if (el.tagName === 'IMG') {
+                    const original = el.getAttribute('data-dsr-pf-orig-src');
+                    if (original !== null) {
+                        if (original) el.setAttribute('src', original);
+                        else el.removeAttribute('src');
+                        el.removeAttribute('data-dsr-pf-orig-src');
+                    }
+                    if (el.style.objectFit === 'cover') el.style.objectFit = '';
+                } else {
+                    const children = el.querySelectorAll('[data-dsr-pf-child-style]');
+                    for (let j = 0; j < children.length; j++) {
+                        const child = children[j];
+                        const childStyle = child.getAttribute('data-dsr-pf-child-style');
+                        if (childStyle) child.setAttribute('style', childStyle);
+                        else child.removeAttribute('style');
+                        child.removeAttribute('data-dsr-pf-child-style');
+                    }
+                    const original = el.getAttribute('data-dsr-pf-orig-style');
+                    if (original !== null) {
+                        if (original) el.setAttribute('style', original);
+                        else el.removeAttribute('style');
+                        el.removeAttribute('data-dsr-pf-orig-style');
+                    }
+                }
+                el.removeAttribute('data-dsr-pf-avatar');
+                el.removeAttribute('data-dsr-pf-avatar-src');
+            }
+        }
+
+        function applyProfileToPage() {
+            if (!document.body) return;
+            if (!profile.name && !profile.avatar) {
+                restoreNames();
+                restoreAvatars();
+                return;
+            }
+            if (!profile.name) restoreNames();
+            if (!profile.avatar) restoreAvatars();
+
+            const anchors = collectAnchors();
+            const seen = new Set();
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                const anchorEl = anchor.el;
+                if (!anchorEl || !anchorEl.isConnected) continue;
+                if (anchorEl.closest('.ds-modal-content')) continue;
+
+                const row = findAccountRow(anchorEl);
+                if (!row) continue;
+
+                if (profile.avatar && !seen.has(row.avatar)) {
+                    applyAvatar(row.avatar);
+                    seen.add(row.avatar);
+                }
+                if (anchor.span) {
+                    if (anchor.span.textContent !== profile.name) anchor.span.textContent = profile.name;
+                } else if (anchor.node && profile.name) {
+                    replaceNameNode(anchor.node);
+                }
+            }
+        }
+
+        // ---------- 账号管理面板里的两行 ----------
+        function ensureStyle() {
+            if (document.getElementById('dsr-acct-style')) return;
+            const style = document.createElement('style');
+            style.id = 'dsr-acct-style';
+            style.textContent = `
+                .dsr-acct-rows {
+                    box-sizing: border-box;
+                    width: 100%;
+                    margin: 0;
+                    padding: 4px 24px 0;
+                    background: transparent;
+                }
+                .dsr-acct-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 16px;
+                    min-height: 60px;
+                    padding: 12px 0;
+                    box-sizing: border-box;
+                }
+                .dsr-acct-label {
+                    flex: 0 0 auto;
+                    color: var(--dsw-alias-label-primary, #e8e8e8);
+                    font-size: 14px;
+                    line-height: 22px;
+                }
+                .dsr-acct-right {
+                    display: flex;
+                    align-items: center;
+                    justify-content: flex-end;
+                    gap: 6px;
+                    row-gap: 6px;
+                    flex-wrap: wrap;
+                    min-width: 0;
+                }
+                .dsr-acct-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 10px;
+                    min-width: 0;
+                    max-width: 100%;
+                    margin: 0;
+                    padding: 4px 8px;
+                    border: 0;
+                    border-radius: 8px;
+                    background: transparent;
+                    color: inherit;
+                    font: inherit;
+                    text-align: left;
+                    cursor: pointer;
+                    transition: background-color .15s ease;
+                }
+                .dsr-acct-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.06)); }
+                .dsr-acct-value {
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    max-width: 260px;
+                    color: var(--dsw-alias-label-primary, #e8e8e8);
+                    font-size: 14px;
+                }
+                .dsr-acct-avatar-preview {
+                    width: 32px;
+                    height: 32px;
+                    flex: 0 0 32px;
+                    border-radius: 50%;
+                    background-color: var(--dsw-alias-bg-skeleton, rgba(255,255,255,.08));
+                    background-size: cover;
+                    background-position: center;
+                    background-repeat: no-repeat;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    overflow: hidden;
+                    color: var(--dsw-alias-label-tertiary, #8c8c8c);
+                    font-size: 15px;
+                    font-weight: 500;
+                }
+                .dsr-acct-avatar-preview.has-image span { display: none; }
+                .dsr-acct-remove {
+                    margin: 0;
+                    padding: 4px 6px;
+                    border: 0;
+                    border-radius: 6px;
+                    background: transparent;
+                    color: var(--dsw-alias-label-tertiary, #8c8c8c);
+                    font: inherit;
+                    font-size: 12px;
+                    cursor: pointer;
+                }
+                .dsr-acct-remove:hover { color: var(--dsw-alias-label-primary, #fff); }
+                .dsr-acct-pencil { width: 14px; height: 14px; flex: 0 0 14px; color: #000; opacity: 1; }
+                body[data-ds-dark-theme] .dsr-acct-pencil { color: inherit; opacity: .55; }
+                .dsr-acct-name-input {
+                    width: 200px;
+                    max-width: 100%;
+                    height: 32px;
+                    padding: 0 10px;
+                    box-sizing: border-box;
+                    border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16));
+                    border-radius: 8px;
+                    background: var(--dsw-alias-bg-layer-3, rgba(255,255,255,.04));
+                    color: inherit;
+                    font: inherit;
+                    font-size: 14px;
+                    outline: none;
+                }
+                .dsr-acct-name-input:focus { border-color: var(--dsw-alias-brand-primary, #4d6bfe); }
+                .dsr-acct-btn.is-busy { opacity: .55; pointer-events: none; }
+                @media (max-width: 560px) {
+                    .dsr-acct-value { max-width: 150px; }
+                    .dsr-acct-name-input { width: 140px; }
+                }
+            `;
+            (document.head || document.documentElement).appendChild(style);
+        }
+
+        function findSettingsModal() {
+            const dialogs = document.querySelectorAll('.ds-modal-content[role="dialog"]');
+            for (let i = 0; i < dialogs.length; i++) {
+                const modal = dialogs[i];
+                const title = modal.querySelector('.ds-modal-content__title');
+                if (title && (title.textContent || '').trim() === '系统设置') return modal;
+            }
+            const allDialogs = document.querySelectorAll('[role="dialog"]');
+            for (let i = 0; i < allDialogs.length; i++) {
+                const modal = allDialogs[i];
+                const txt = modal.textContent || '';
+                if (txt.indexOf('系统设置') !== -1 && txt.indexOf('通用设置') !== -1 && txt.indexOf('账号管理') !== -1) return modal;
+            }
+            return null;
+        }
+
+        function getTabs(modal) {
+            const tabs = [];
+            if (!modal) return tabs;
+            const buttons = modal.querySelectorAll('.ds-button');
+            for (let i = 0; i < buttons.length; i++) {
+                const btn = buttons[i];
+                const content = btn.querySelector('.ds-button__content');
+                const label = content ? (content.textContent || '').trim() : '';
+                if (TAB_LABELS.indexOf(label) !== -1) tabs.push({ el: btn, label: label, content: content });
+            }
+            if (tabs.length >= 3) return tabs;
+
+            const found = [];
+            const walker = document.createTreeWalker(modal, NodeFilter.SHOW_ELEMENT, null);
+            let el;
+            while ((el = walker.nextNode())) {
+                if (el.children.length > 2) continue;
+                const text = (el.textContent || '').trim();
+                if (TAB_LABELS.indexOf(text) === -1) continue;
+                const clickable = el.closest('[role="button"], button, a') || el;
+                if (!found.some((item) => item.el === clickable || item.el.contains(clickable))) {
+                    found.push({ el: clickable, label: text, content: el });
+                }
+            }
+            return found;
+        }
+
+        function tabHasActiveBg(tab) {
+            if (!tab || !tab.el) return false;
+            try {
+                const bg = getComputedStyle(tab.el).backgroundColor;
+                return !!bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function findActiveTab(tabs) {
+            const list = tabs.filter((t) => t.el);
+            if (!list.length) return null;
+
+            // 站点用额外 class 标记当前标签；先按唯一 class 找，避免 hover 背景误判
+            const counts = new Map();
+            for (let i = 0; i < list.length; i++) {
+                Array.from(list[i].el.classList).forEach((name) => {
+                    counts.set(name, (counts.get(name) || 0) + 1);
+                });
+            }
+            const unique = list.filter((t) => Array.from(t.el.classList).some((name) => (
+                counts.get(name) === 1 && name.indexOf('dsr-') !== 0
+            )));
+            const withBg = (arr) => arr.find((t) => tabHasActiveBg(t));
+            const uniqueActive = withBg(unique) || unique.find((t) => t.el.classList.contains('_699d482'));
+            if (uniqueActive) return uniqueActive;
+
+            return withBg(list) || null;
+        }
+
+        function findAccountContent(modal) {
+            if (!modal) return null;
+            const contents = modal.querySelectorAll('.ds-scroll-area__content');
+            for (let i = 0; i < contents.length; i++) {
+                const el = contents[i];
+                if (el.closest('.ds-modal-content') !== modal) continue;
+                if (el.children.length) return el;
+            }
+            return contents[0] || null;
+        }
+
+        function getSiteAvatarLetter() {
+            const anchors = collectAnchors();
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                if (!anchor.el || anchor.el.closest('.ds-modal-content')) continue;
+                const row = findAccountRow(anchor.el);
+                if (!row) continue;
+                const text = (row.avatar.textContent || '').trim();
+                if (text && text.length <= 2) return text.charAt(0).toUpperCase();
+            }
+            return 'Q';
+        }
+
+        function getAccountEmail() {
+            const named = document.querySelector('[data-dsr-pf-name]');
+            if (named) {
+                const original = named.getAttribute('data-dsr-pf-orig');
+                if (original) return original;
+            }
+            const anchors = collectAnchors();
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                if (!anchor.node) continue;
+                const match = MASKED_EMAIL.exec(anchor.node.nodeValue || '');
+                if (match) return match[1];
+            }
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                if (anchor.span) {
+                    const original = anchor.span.getAttribute('data-dsr-pf-orig');
+                    if (original) return original;
+                }
+            }
+            return '';
+        }
+
+        function imageToAvatar(file) {
+            return new Promise((resolve, reject) => {
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const size = 192;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) throw new Error('canvas');
+                        const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+                        const w = img.naturalWidth * scale;
+                        const h = img.naturalHeight * scale;
+                        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+                        let data = canvas.toDataURL('image/webp', 0.9);
+                        if (!/^data:image\/webp/i.test(data)) data = canvas.toDataURL('image/png');
+                        if (data.length > 500 * 1024) data = canvas.toDataURL('image/jpeg', 0.82);
+                        resolve(data);
+                    } catch (e) {
+                        reject(e);
+                    } finally {
+                        URL.revokeObjectURL(url);
+                    }
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    reject(new Error('decode'));
+                };
+                img.src = url;
+            });
+        }
+
+        function renderRows() {
+            if (!rowsEl || !rowsEl.isConnected) return;
+            if (nameEditing && !rowsEl.querySelector('.dsr-acct-name-input')) nameEditing = false;
+
+            const preview = rowsEl.querySelector('[data-role="avatar-preview"]');
+            const letter = rowsEl.querySelector('[data-role="avatar-letter"]');
+            const avatarText = rowsEl.querySelector('[data-role="avatar-text"]');
+            const removeBtn = rowsEl.querySelector('[data-role="avatar-remove"]');
+            const avatarBtn = rowsEl.querySelector('[data-role="avatar-btn"]');
+
+            if (preview) {
+                if (profile.avatar) {
+                    preview.classList.add('has-image');
+                    preview.style.backgroundImage = cssUrl(profile.avatar);
+                } else {
+                    preview.classList.remove('has-image');
+                    preview.style.backgroundImage = '';
+                    if (letter) {
+                        const nextLetter = getSiteAvatarLetter();
+                        if (letter.textContent !== nextLetter) letter.textContent = nextLetter;
+                    }
+                }
+            }
+            if (avatarText) {
+                const nextText = avatarBusy ? '处理中…' : (profile.avatar ? '更换头像' : '选择头像');
+                if (avatarText.textContent !== nextText) avatarText.textContent = nextText;
+            }
+            if (avatarBtn) avatarBtn.classList.toggle('is-busy', avatarBusy);
+            if (removeBtn) removeBtn.style.display = profile.avatar && !avatarBusy ? '' : 'none';
+
+            if (!nameEditing) {
+                const nameText = rowsEl.querySelector('[data-role="name-text"]');
+                if (nameText) {
+                    const email = getAccountEmail();
+                    const nextName = profile.name || email || '未设置';
+                    if (nameText.textContent !== nextName) nameText.textContent = nextName;
+                    const nextTitle = profile.name || email || '';
+                    if (nameText.title !== nextTitle) nameText.title = nextTitle;
+                }
+            }
+        }
+
+        function buildRows() {
+            const rows = document.createElement('div');
+            rows.className = 'dsr-acct-rows';
+            rows.setAttribute('data-dsr-acct-rows', '1');
+            rows.innerHTML = `
+                <div class="dsr-acct-row">
+                    <span class="dsr-acct-label">头像</span>
+                    <div class="dsr-acct-right">
+                        <button type="button" class="dsr-acct-btn" data-role="avatar-btn" title="仅在本机浏览器显示，不会上传或修改账号资料">
+                            <span class="dsr-acct-avatar-preview" data-role="avatar-preview"><span data-role="avatar-letter">Q</span></span>
+                            <span class="dsr-acct-value" data-role="avatar-text">选择头像</span>
+                        </button>
+                        <button type="button" class="dsr-acct-remove" data-role="avatar-remove" style="display:none" title="恢复默认头像">移除</button>
+                    </div>
+                </div>
+                <div class="dsr-acct-row">
+                    <span class="dsr-acct-label">名称</span>
+                    <div class="dsr-acct-right" data-role="name-wrap">
+                        <button type="button" class="dsr-acct-btn" data-role="name-btn" title="点击修改名称，仅在本机浏览器显示">
+                            <span class="dsr-acct-value" data-role="name-text">未设置</span>
+                            <svg class="dsr-acct-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+                        </button>
+                    </div>
+                </div>
+                <input type="file" accept="image/*" hidden data-role="avatar-file">
+            `;
+
+            const fileInput = rows.querySelector('[data-role="avatar-file"]');
+            const avatarBtn = rows.querySelector('[data-role="avatar-btn"]');
+            avatarBtn.addEventListener('click', () => {
+                if (avatarBusy) return;
+                fileInput.click();
+            });
+            fileInput.addEventListener('change', () => {
+                const file = fileInput.files && fileInput.files[0];
+                fileInput.value = '';
+                if (file) handleAvatarFile(file);
+            });
+            rows.querySelector('[data-role="avatar-remove"]').addEventListener('click', (e) => {
+                e.stopPropagation();
+                removeAvatar();
+            });
+            rows.querySelector('[data-role="name-btn"]').addEventListener('click', startNameEdit);
+            return rows;
+        }
+
+        function syncHostPadding(content) {
+            if (!rowsEl || !content) return;
+            try {
+                const cs = getComputedStyle(content);
+                if (cs.paddingLeft) rowsEl.style.paddingLeft = cs.paddingLeft;
+                if (cs.paddingRight) rowsEl.style.paddingRight = cs.paddingRight;
+            } catch (e) { /* ignore */ }
+        }
+
+        function ensureHostForModal() {
+            const modal = findSettingsModal();
+            if (!modal) return null;
+            const content = findAccountContent(modal);
+            const scroll = content && content.parentElement;
+            if (!scroll) return null;
+            return ensureHost(scroll, content);
+        }
+
+        function removeHost() {
+            const hosts = document.querySelectorAll('.dsr-acct-rows');
+            for (let i = 0; i < hosts.length; i++) {
+                const host = hosts[i];
+                const input = host.querySelector('.dsr-acct-name-input');
+                if (input) commitName(input.value);
+                host.remove();
+            }
+            rowsEl = null;
+            nameEditing = false;
+        }
+
+        function syncHostVisibility() {
+            if (syncingHost) return;
+            syncingHost = true;
+            try {
+                const modal = findSettingsModal();
+                if (!modal || modal.getClientRects().length === 0) {
+                    removeHost();
+                    return;
+                }
+                const tabs = getTabs(modal);
+                if (tabs.length < 3) return;
+                const active = findActiveTab(tabs);
+                if (!active) return;
+                if (active.label !== '账号管理') {
+                    removeHost();
+                    return;
+                }
+                ensureHostForModal();
+            } finally {
+                syncingHost = false;
+            }
+        }
+
+        function ensureHost(scroll, content) {
+            if (!scroll || !content) return null;
+            // 宿主只在该标签激活时存在，放在滚动容器里、React 内容区之外
+            let host = scroll.querySelector(':scope > .dsr-acct-rows');
+            if (!host) {
+                const stale = document.querySelectorAll('.dsr-acct-rows');
+                for (let i = 0; i < stale.length; i++) {
+                    const oldHost = stale[i];
+                    const oldInput = oldHost.querySelector('.dsr-acct-name-input');
+                    if (oldInput) commitName(oldInput.value);
+                    oldHost.remove();
+                }
+                host = buildRows();
+                scroll.insertBefore(host, content);
+                nameEditing = false;
+            }
+            rowsEl = host;
+            syncHostPadding(content);
+            renderRows();
+            return host;
+        }
+
+        function handleAvatarFile(file) {
+            if (!file || avatarBusy) return;
+            if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
+                notify('仅支持 JPG / PNG / WebP / GIF');
+                return;
+            }
+            if (file.size > 12 * 1024 * 1024) {
+                notify('图片超过 12MB，请换一张');
+                return;
+            }
+            avatarBusy = true;
+            renderRows();
+            imageToAvatar(file).then((data) => {
+                profile = normalizeProfile(Object.assign({}, profile, { avatar: data, enabled: true }));
+                const saved = persistProfile();
+                restoreAvatars();
+                applyProfileToPage();
+                avatarBusy = false;
+                renderRows();
+                notify(saved ? '头像已更新（仅本机）' : '头像仅本次会话生效');
+            }).catch(() => {
+                avatarBusy = false;
+                renderRows();
+                notify('图片读取失败，请换一张');
+            });
+        }
+
+        function removeAvatar() {
+            if (avatarBusy) return;
+            profile = normalizeProfile(Object.assign({}, profile, { avatar: '', enabled: true }));
+            const saved = persistProfile();
+            restoreAvatars();
+            applyProfileToPage();
+            renderRows();
+            notify(saved ? '已恢复默认头像' : '已恢复默认头像（仅本次会话）');
+        }
+
+        function commitName(value) {
+            const next = normalizeProfile(Object.assign({}, profile, { name: value, enabled: true }));
+            if (next.name === profile.name) return;
+            profile = next;
+            const saved = persistProfile();
+            restoreNames();
+            applyProfileToPage();
+            notify(saved ? (profile.name ? '名称已更新（仅本机）' : '已恢复原邮箱显示') : '仅本次会话生效');
+        }
+
+        function startNameEdit() {
+            if (!rowsEl || !rowsEl.isConnected || nameEditing || avatarBusy) return;
+            const wrap = rowsEl.querySelector('[data-role="name-wrap"]');
+            const btn = rowsEl.querySelector('[data-role="name-btn"]');
+            if (!wrap || !btn) return;
+
+            nameEditing = true;
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'dsr-acct-name-input';
+            input.maxLength = 24;
+            input.value = profile.name || '';
+            input.placeholder = getAccountEmail() || '输入名称';
+            input.setAttribute('aria-label', '名称');
+            btn.style.display = 'none';
+            wrap.appendChild(input);
+            input.focus();
+            input.select();
+
+            let done = false;
+            const finish = (save) => {
+                if (done) return;
+                done = true;
+                const value = input.value;
+                input.remove();
+                btn.style.display = '';
+                nameEditing = false;
+                if (save) commitName(value);
+                renderRows();
+            };
+
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    finish(true);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    finish(false);
+                }
+            });
+            input.addEventListener('blur', () => finish(true));
+        }
+
+        function ensureUI() {
+            ensureStyle();
+            const modal = findSettingsModal();
+            if (!modal || modal.getClientRects().length === 0) {
+                removeHost();
+                if (navObserver) {
+                    navObserver.disconnect();
+                    navObserver = null;
+                }
+                observedNav = null;
+                return;
+            }
+            const tabs = getTabs(modal);
+            if (tabs.length < 3) return;
+            const nav = tabs[0].el.parentElement;
+            if (!nav) return;
+
+            if (nav !== observedNav) {
+                if (navObserver) navObserver.disconnect();
+                observedNav = nav;
+                navObserver = new MutationObserver(() => syncHostVisibility());
+                navObserver.observe(nav, {
+                    attributes: true,
+                    attributeFilter: ['class', 'aria-selected'],
+                    subtree: true,
+                });
+            }
+
+            const active = findActiveTab(tabs);
+            if (!active) return;
+            if (active.label !== '账号管理') {
+                removeHost();
+                return;
+            }
+            const content = findAccountContent(modal);
+            if (!content) return;
+            const scroll = content.parentElement;
+            if (!scroll) return;
+            ensureHost(scroll, content);
+        }
+
+        function onTabIntent(e) {
+            const target = e && e.target;
+            if (!target || !target.closest) return;
+            if (!target.closest('.ds-modal-content')) return;
+            const btn = target.closest('.ds-button');
+            if (!btn) return;
+            const content = btn.querySelector('.ds-button__content');
+            const label = content ? (content.textContent || '').trim() : '';
+            if (TAB_LABELS.indexOf(label) === -1) return;
+
+            const show = label === '账号管理';
+            const seq = ++tabIntentSeq;
+            if (show) {
+                ensureHostForModal();
+                if (rowsEl) {
+                    const modal = findSettingsModal();
+                    const panel = modal ? findAccountContent(modal) : null;
+                    syncHostPadding(panel);
+                    renderRows();
+                }
+            } else {
+                removeHost();
+            }
+
+            // React 替换内容时可能重建滚动区；在点击后的同一帧和短延时补一次
+            const recheck = () => {
+                if (seq !== tabIntentSeq) return;
+                if (show) {
+                    ensureHostForModal();
+                    if (!rowsEl) return;
+                    const m = findSettingsModal();
+                    const p = m ? findAccountContent(m) : null;
+                    syncHostPadding(p);
+                    renderRows();
+                } else {
+                    removeHost();
+                }
+            };
+            requestAnimationFrame(recheck);
+            setTimeout(recheck, 0);
+            setTimeout(recheck, 60);
+        }
+
+        function schedule() {
+            if (scheduled) return;
+            scheduled = true;
+            setTimeout(() => {
+                scheduled = false;
+                if (document.hidden) return;
+                ensureUI();
+                applyProfileToPage();
+            }, 120);
+        }
+
+        function start() {
+            if (!document.body) return;
+            ensureStyle();
+            ensureUI();
+            applyProfileToPage();
+
+            const observer = new MutationObserver(schedule);
+            observer.observe(document.body, { childList: true, subtree: true });
+
+            // 点击/键盘切换设置标签时立即切宿主显示；内容区更新后由 nav 观察器/兜底再校正
+            document.addEventListener('click', (e) => {
+                if (e.target && e.target.closest && e.target.closest('.ds-modal-content')) {
+                    onTabIntent(e);
+                    schedule();
+                }
+            }, true);
+            document.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if (e.target && e.target.closest && e.target.closest('.ds-modal-content')) {
+                    onTabIntent(e);
+                    schedule();
+                }
+            }, true);
+            window.addEventListener('resize', () => {
+                if (!rowsEl || !rowsEl.isConnected) return;
+                const modal = findSettingsModal();
+                const content = modal ? findAccountContent(modal) : null;
+                syncHostPadding(content);
+            });
+
+            setInterval(() => {
+                if (document.hidden) return;
+                ensureUI();
+                applyProfileToPage();
+            }, 1500);
+
+            setTimeout(() => { ensureUI(); applyProfileToPage(); }, 500);
+            setTimeout(() => { ensureUI(); applyProfileToPage(); }, 1500);
+        }
+
+        if (document.body) start();
+        else document.addEventListener('DOMContentLoaded', start, { once: true });
     })();
 
 
