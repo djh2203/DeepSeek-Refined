@@ -1,14 +1,11 @@
 // ==UserScript==
 // @name         DeepSeek-Refined
 // @namespace    https://github.com/djh2203/DeepSeek-Refined
-// @version      2.0
-// @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关。
+// @version      2.2
+// @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关；其下方的「输入框透明」开关（默认开启）可单独让聊天输入框背景变透明（保留原边框），不依赖背景图。
 // @author       djh2203
 // @match        https://chat.deepseek.com/*
 // @icon         https://www.deepseek.com/favicon.ico
-// @grant        GM_xmlhttpRequest
-// @connect      q1.qlogo.cn
-// @connect      q.qlogo.cn
 // @downloadURL https://update.greasyfork.org/scripts/585012/DeepSeek-Refined.user.js
 // @updateURL https://update.greasyfork.org/scripts/585012/DeepSeek-Refined.meta.js
 // ==/UserScript==
@@ -335,6 +332,12 @@
         }
     }
 
+    // 「输入框透明」开关：与主题、括号着色、背景图都独立，默认关闭。
+    // 只清掉输入框容器的底色，边框/阴影仍由 DeepSeek 原样式提供。
+    const INPUT_TRANSPARENT_KEY = 'dsr_input_transparent';
+    const INPUT_TRANSPARENT_CLASS = 'dsr-input-transparent';
+    const INPUT_BOX_CLASS = 'dsr-input-box';
+
     // ========== 由调色板生成 CSS ==========
     function buildCSS(theme) {
         const L = theme.light;
@@ -379,9 +382,6 @@
                    在自定义底色上就会露出一条条黑条 */
                 --dsw-specific-sidebar-fill: ${L.bg};
 
-                /* 给背景图透明层用：保留主题底色，供浅色模式做半透明侧边栏 */
-                --dsr-theme-bg: ${L.bg};
-
                 /* 浅色模式纯色背景 */
                 background-color: ${L.bg};
             }
@@ -416,9 +416,6 @@
 
                 /* 同步侧边栏填充色（含日期标签 box-shadow、日期行右侧“更多”按钮底色、底部渐隐） */
                 --dsw-specific-sidebar-fill: ${D.bg};
-
-                /* 给背景图透明层用 */
-                --dsr-theme-bg: ${D.bg};
             }
             /* 侧边栏背景与页面背景一致 */
             .b8812f16 {
@@ -513,6 +510,29 @@
             body .ds-markdown .dsr-bracket {
                 color: ${BRACKET_COLOR} !important;
             }` : ''}
+
+            /* ========== 「输入框透明」开关 ========== */
+            /* .aaff8b8f 是当前版本 DeepSeek 的输入框卡片类名，.dsr-input-box 是脚本
+               按几何位置动态打上去的标记（哈希类名每次发版都会变，所以要两条腿走路）。
+               只清底色/背景图/磨砂，边框、圆角、阴影、文字都不动。
+               伪元素也要清：DeepSeek 的玻璃底色有几版是画在 ::before 上的 */
+            body.dsr-input-transparent .aaff8b8f,
+            body.dsr-input-transparent .aaff8b8f::before,
+            body.dsr-input-transparent .aaff8b8f::after,
+            body.dsr-input-transparent ._77cefa5,
+            body.dsr-input-transparent .dsr-input-box,
+            body.dsr-input-transparent .dsr-input-box::before,
+            body.dsr-input-transparent .dsr-input-box::after,
+            /* 纯 CSS 兜底：靠结构关系找「包着输入框的外壳」和它再上一层（底部栏），
+               即使 JS 的几何定位没命中也能生效；._77cefa5 是输入框卡片本身 */
+            body.dsr-input-transparent div:has(> ._77cefa5),
+            body.dsr-input-transparent div:has(> div > ._77cefa5) {
+                background: transparent !important;
+                background-color: transparent !important;
+                background-image: none !important;
+                -webkit-backdrop-filter: none !important;
+                backdrop-filter: none !important;
+            }
 
             /* 标题左侧竖条 */
             .ds-markdown h1, .ds-markdown h2, .ds-markdown h3,
@@ -721,6 +741,8 @@
 
     // 由括号着色模块在初始化时注入，用于切换开关后立即重算
     let refreshBrackets = null;
+    // 由背景图模块注入：切换「输入框透明」时重算背景图那份 CSS
+    let refreshBgCss = null;
 
     function getThemeName() {
         try {
@@ -750,6 +772,229 @@
         const opt = document.querySelector('.dsr-bracket-option');
         if (opt) opt.classList.toggle('active', enabled);
         if (typeof refreshBrackets === 'function') refreshBrackets();
+    }
+
+    function isInputTransparent() {
+        try {
+            const saved = localStorage.getItem(INPUT_TRANSPARENT_KEY);
+            if (saved === null) return true;
+            return saved === '1';
+        } catch (e) {
+            return true;
+        }
+    }
+
+    // 计算样式的 backgroundColor 可能是 rgb() / rgba() / color(srgb ...) / transparent
+    function colorAlpha(color) {
+        if (!color || color === 'transparent' || color === 'none') return 0;
+        const m = /^rgba?\(([^)]+)\)$/i.exec(color.trim());
+        if (!m) return 1;
+        const parts = m[1].split(/[,/\s]+/).filter(Boolean).map(parseFloat);
+        if (parts.length < 4) return 1;
+        return isNaN(parts[3]) ? 1 : parts[3];
+    }
+
+    // 找聊天输入框：页面上可能有多个输入类节点，取最靠屏幕下方、尺寸正常的那一个
+    // （textarea / contenteditable / role=textbox 都算，兼容 DeepSeek 换实现）
+    function findComposerInput() {
+        const nodes = document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]');
+        let best = null;
+        let bestBottom = -1;
+        for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (!el.getClientRects().length) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 40 || r.height < 10) continue;
+            // contenteditable 可能套在 textarea 外层，取最内层的那个
+            if (el.querySelector('textarea, [contenteditable="true"], [role="textbox"]')) continue;
+            if (r.bottom > bestBottom) {
+                bestBottom = r.bottom;
+                best = el;
+            }
+        }
+        return best;
+    }
+
+    // 输入框「透视」：从输入框往上整条祖先链都算一遍，谁画了实色底就把谁打通。
+    // 只清输入框本身没用 —— 背景图挂在 body::after(z-index:-1) 上，
+    // 输入框下面还有聊天容器在画实色，透出来的是那层容器，不是图。
+    // DeepSeek 当前版本的输入框外壳 / 卡片类名，只当首选，哈希变了也能靠几何命中
+    const KNOWN_BOX_SELECTOR = '.aaff8b8f, ._77cefa5';
+
+    // 判断某个节点原本有没有画底色。注意：一旦被我们清过，computed 就是透明了，
+    // 所以要靠「已带标记」反推，否则每轮扫描都会把自己清过的节点判成“没底色”，
+    // 造成 打标记→摘标记→再打标记 的震荡（最后停在哪层纯看运气）
+    function paintedBefore(el) {
+        if (el.classList.contains(INPUT_BOX_CLASS)) return true;
+        const cs = getComputedStyle(el);
+        return colorAlpha(cs.backgroundColor) > 0.02 ||
+            (cs.backgroundImage && cs.backgroundImage !== 'none');
+    }
+
+    function collectInputBoxes() {
+        const list = [];
+        const add = (el) => {
+            if (el && list.indexOf(el) === -1) list.push(el);
+        };
+        const ta = findComposerInput();
+        if (!ta) return list;
+
+        // 首选：已知的卡片类名，命中就用它兜住（哪怕它的底色是画在伪元素上）
+        const known = typeof ta.closest === 'function' ? ta.closest(KNOWN_BOX_SELECTOR) : null;
+        add(known);
+
+        // 整条祖先链（不再限制高度）：最近三层无条件打通（框体/外壳/底部栏），
+        // 更上层只清「原本画了实色底」的，一起清掉才能真正露出背景图
+        let el = ta.parentElement;
+        let depth = 0;
+        while (el && el !== document.body && el !== document.documentElement && depth < 14) {
+            const r = el.getBoundingClientRect();
+            if (r.height > 0 && r.width > 40 && (depth < 3 || paintedBefore(el))) {
+                add(el);
+            }
+            el = el.parentElement;
+            depth++;
+        }
+
+        // 兄弟遮罩：底部渐隐 / 磨砂层通常不是输入框的祖先，而是和它同级的
+        // 不接收鼠标事件的装饰层。从输入框往上 6 层，把每层的兄弟里「跟输入框
+        // 区域重叠、画了渐变或实色、且 pointer-events:none」的一起清掉
+        const ir = ta.getBoundingClientRect();
+        let node = ta.parentElement;
+        let lvl = 0;
+        while (node && node !== document.body && lvl < 6) {
+            const parent = node.parentElement;
+            if (!parent) break;
+            const kids = parent.children;
+            for (let i = 0; i < kids.length; i++) {
+                const sib = kids[i];
+                if (sib === node || sib.contains(ta)) continue;
+                const sr = sib.getBoundingClientRect();
+                if (!sr.width || !sr.height || sr.height > 400) continue;
+                const near = sr.right > ir.left && sr.left < ir.right &&
+                    sr.bottom > ir.top - 140 && sr.top < ir.bottom + 140;
+                if (!near) continue;
+                const scs = getComputedStyle(sib);
+                if (scs.pointerEvents !== 'none') continue;
+                if (!paintedBefore(sib)) continue;
+                add(sib);
+            }
+            node = parent;
+            lvl++;
+        }
+
+        // 兜底：一个都没命中（底色画在伪元素 / 变量解析失败），取最靠近输入框的两层
+        if (!list.length) {
+            el = ta.parentElement;
+            for (let i = 0; i < 2 && el && el !== document.body; i++, el = el.parentElement) add(el);
+        }
+
+        // 有些版本把底色画在「几乎盖满整个框」的子层上（不是 textarea 的祖先），
+        // 按覆盖面积补一刀：宽高都占 90% 以上、且自己画了底色的子节点也算
+        const extra = [];
+        for (let i = 0; i < list.length; i++) {
+            const box = list[i];
+            const br = box.getBoundingClientRect();
+            if (!br.width || !br.height) continue;
+            const kids = box.children;
+            for (let j = 0; j < kids.length; j++) {
+                const kid = kids[j];
+                if (!kid.getClientRects().length) continue;
+                const kr = kid.getBoundingClientRect();
+                if (kr.width < br.width * 0.9 || kr.height < br.height * 0.9) continue;
+                if (paintedBefore(kid)) extra.push(kid);
+            }
+        }
+        for (let i = 0; i < extra.length; i++) {
+            if (list.indexOf(extra[i]) === -1) list.push(extra[i]);
+        }
+        return list;
+    }
+
+    // 打/摘标记。节点没变就跳过，避免流式输出时反复触发样式重算
+
+    // 用内联 !important 兜底：脚本自己的 `#root > div { background: inherit !important }`
+    // 是 id 级优先级，普通 class 规则压不住，必须走内联才稳
+    const BOX_INLINE_PROPS = ['background', 'background-color', 'background-image', '-webkit-backdrop-filter', 'backdrop-filter'];
+
+    function tagInputBox(el) {
+        if (!el.__dsrBoxStyle) {
+            const saved = {};
+            for (let i = 0; i < BOX_INLINE_PROPS.length; i++) {
+                const p = BOX_INLINE_PROPS[i];
+                saved[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)];
+            }
+            el.__dsrBoxStyle = saved;
+        }
+        el.classList.add(INPUT_BOX_CLASS);
+        el.style.setProperty('background', 'transparent', 'important');
+        el.style.setProperty('background-color', 'transparent', 'important');
+        el.style.setProperty('background-image', 'none', 'important');
+        el.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
+        el.style.setProperty('backdrop-filter', 'none', 'important');
+    }
+
+    function untagInputBox(el) {
+        el.classList.remove(INPUT_BOX_CLASS);
+        const saved = el.__dsrBoxStyle;
+        if (!saved) return;
+        for (let i = 0; i < BOX_INLINE_PROPS.length; i++) {
+            const p = BOX_INLINE_PROPS[i];
+            const v = saved[p];
+            if (v && v[0]) el.style.setProperty(p, v[0], v[1] || '');
+            else el.style.removeProperty(p);
+        }
+        delete el.__dsrBoxStyle;
+    }
+
+    function applyInputBoxTags() {
+        const prev = document.querySelectorAll('.' + INPUT_BOX_CLASS);
+        const next = isInputTransparent() ? collectInputBoxes() : [];
+
+        let same = prev.length === next.length;
+        if (same) {
+            for (let i = 0; i < next.length; i++) {
+                if (Array.prototype.indexOf.call(prev, next[i]) === -1) { same = false; break; }
+            }
+            // 站点若把内联样式整段重写掉，这里能发现并重新打一遍
+            if (same) {
+                for (let i = 0; i < next.length; i++) {
+                    if (next[i].style.getPropertyPriority('background-color') !== 'important') { same = false; break; }
+                }
+            }
+        }
+        if (same) return;
+
+        for (let i = 0; i < prev.length; i++) untagInputBox(prev[i]);
+        for (let i = 0; i < next.length; i++) tagInputBox(next[i]);
+    }
+
+    // React 会换掉输入区节点，低频重扫一次即可（只在开关打开时跑）
+    let inputBoxScanTimer = null;
+    function scheduleInputBoxScan() {
+        if (inputBoxScanTimer || !isInputTransparent()) return;
+        inputBoxScanTimer = setTimeout(() => {
+            inputBoxScanTimer = null;
+            applyInputBoxTags();
+        }, 400);
+    }
+
+    function applyInputTransparent(enabled) {
+        const body = document.body;
+        if (body) body.classList.toggle(INPUT_TRANSPARENT_CLASS, enabled);
+        // 开关关掉时 collectInputBoxes 返回空列表，这里会顺手把旧标记全部摘掉
+        applyInputBoxTags();
+    }
+
+    function setInputTransparent(enabled) {
+        try {
+            localStorage.setItem(INPUT_TRANSPARENT_KEY, enabled ? '1' : '0');
+        } catch (e) { /* ignore */ }
+        applyInputTransparent(enabled);
+        const opt = document.querySelector('.dsr-input-option');
+        if (opt) opt.classList.toggle('active', enabled);
+        // 背景图模块那份 CSS 里也有一条随开关走的规则，必须一起重算
+        if (typeof refreshBgCss === 'function') refreshBgCss();
     }
 
     function createThemePicker() {
@@ -799,6 +1044,19 @@
         });
         menu.appendChild(bracketOpt);
 
+        // 「输入框透明」开关：紧跟在「括号灰色」下方，同样与主题独立
+        const inputOpt = document.createElement('div');
+        inputOpt.className = 'dsr-theme-option dsr-input-option';
+        inputOpt.title = '聊天输入框背景是否透明（保留边框与阴影）';
+        inputOpt.innerHTML = '<span>输入框透明</span><span class="dsr-check">✓</span>';
+        if (isInputTransparent()) inputOpt.classList.add('active');
+        inputOpt.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setInputTransparent(!isInputTransparent());
+            // 同样不关闭面板，方便和主题、括号着色一起切换
+        });
+        menu.appendChild(inputOpt);
+
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             picker.classList.toggle('open');
@@ -817,6 +1075,14 @@
     const style = document.createElement('style');
     style.textContent = buildCSS(THEMES[getThemeName()]);
     document.head.appendChild(style);
+    // 读出「输入框透明」开关的保存值（默认开启），先给输入框打上标记
+    applyInputTransparent(isInputTransparent());
+    // 输入区是 React 渲染的，节点被换掉后需要重新标记；防抖 400ms，不跟着每一次 DOM 变动跑
+    let inputBoxObserver = null;
+    try {
+        inputBoxObserver = new MutationObserver(scheduleInputBoxScan);
+        inputBoxObserver.observe(document.body, { childList: true, subtree: true });
+    } catch (e) { /* ignore */ }
     createThemePicker();
 
     // ========== AI 回复括号着色 ==========
@@ -1975,44 +2241,19 @@
             .dc04ec1d .ds-scroll-area__gutters {
                 --dsw-specific-sidebar-fill: transparent !important;
             }
-            /* 聊天输入框中间透明，仅保留原边框 */
+            /* 聊天输入框是否透明交给「输入框透明」开关决定：
+               之前这里写死成透明，只要设了背景图，开关就永远没有效果 */
+            ${isInputTransparent() ? `
             ._77cefa5 {
                 background: transparent !important;
                 background-color: transparent !important;
                 -webkit-backdrop-filter: none;
                 backdrop-filter: none;
-            }
+            }` : ''}
             /* 开启新对话按钮透明，保留胶囊轮廓/高光 */
             ._5a8ac7a {
                 background: transparent !important;
                 background-color: transparent !important;
-            }
-            /* 浅色模式保留主题底色，避免透明侧边栏被背景图洗白、文字发灰 */
-            body:not([data-ds-dark-theme]) ._6ffc3c9,
-            body:not([data-ds-dark-theme]) .dc04ec1d ._6ffc3c9,
-            body:not([data-ds-dark-theme]) .dc04ec1d,
-            body:not([data-ds-dark-theme]) .dc04ec1d .b8812f16,
-            body:not([data-ds-dark-theme]) .dc04ec1d ._3586175,
-            body:not([data-ds-dark-theme]) .dc04ec1d ._6d215eb,
-            body:not([data-ds-dark-theme]) .dc04ec1d .ds-scroll-area,
-            body:not([data-ds-dark-theme]) .dc04ec1d .ds-scroll-area__content,
-            body:not([data-ds-dark-theme]) .dc04ec1d .ds-scroll-area__gutters {
-                background: color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 72%, transparent) !important;
-                background-color: color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 72%, transparent) !important;
-                --dsw-specific-sidebar-fill: color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 72%, transparent) !important;
-                -webkit-backdrop-filter: blur(10px);
-                backdrop-filter: blur(10px);
-            }
-            body:not([data-ds-dark-theme]) ._5a8ac7a {
-                background: color-mix(in srgb, var(--dsw-alias-button-elevated-fill, #ffffff) 62%, transparent) !important;
-                background-color: color-mix(in srgb, var(--dsw-alias-button-elevated-fill, #ffffff) 62%, transparent) !important;
-            }
-            /* 浅色设置弹窗同样保留主题底色 */
-            body:not([data-ds-dark-theme]) .ds-modal-content:has(.d316d158) {
-                background:
-                    linear-gradient(180deg,
-                        color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 82%, transparent) 0%,
-                        color-mix(in srgb, var(--dsr-theme-bg, #F9F6F4) 68%, transparent) 100%) !important;
             }
             /* 系统设置弹窗：磨砂玻璃，保留边框与阴影 */
             .ds-modal-content:has(.d316d158) {
@@ -2097,6 +2338,8 @@
         }
 
         function rebuild() { bgStyle.textContent = buildBgCSS(); }
+        // 供「输入框透明」开关调用：背景图那份 CSS 里有一段随开关变化的规则
+        refreshBgCss = rebuild;
 
         // 拖滑块会连续触发，合并成一次刷新；带兜底定时器防 rAF 被后台节流
         let rebuildPending = false;
@@ -2432,14 +2675,14 @@
     //   2. 头像压缩成 192×192 的 data URL，与昵称一起存 localStorage；
     //   3. 通过脱敏邮箱定位左下角账号行，替换显示的昵称和字母头像；
     //   4. 跳过弹窗里的真实邮箱，不上传任何数据；
-    //   5. 头像行支持输入 QQ 号，经 qlogo 接口获取头像（GM_xmlhttpRequest 转 data URL）。
+    //   5. 头像只能从本地选择图片，不接入任何第三方头像接口。
     // ====================================================================
     (function installProfileEditor() {
         'use strict';
 
         const STORE_KEY = 'dsr_profile_v1';
         const TAB_LABELS = ['通用设置', '账号管理', '数据管理', '服务协议'];
-        const DEFAULT_PROFILE = { enabled: true, name: '', avatar: '', qq: '' };
+        const DEFAULT_PROFILE = { enabled: true, name: '', avatar: '' };
         const MASKED_EMAIL = /^\s*([A-Za-z0-9._%+-]*[*•·]{2,}[A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\s*(?:…|\.{3})?\s*$/;
         const XPATH_MASKED = "//text()[contains(., '@') and (contains(., '*') or contains(., '•') or contains(., '·'))]";
         const SKIP_SELECTOR = '.ds-modal-content, .dsr-acct-rows, .dsr-theme-picker, .dsr-replacer, .ds-copy-toast, textarea, input, select, [contenteditable=""], [contenteditable="true"], [data-dsr-pf-name]';
@@ -2448,7 +2691,6 @@
         let rowsEl = null;
         let nameEditing = false;
         let avatarBusy = false;
-        let qqBusy = false;
         let tabIntentSeq = 0;
         let navObserver = null;
         let observedNav = null;
@@ -2461,17 +2703,13 @@
             let name = typeof o.name === 'string' ? o.name.replace(/\s+/g, ' ').trim() : '';
             if (name.length > 24) name = name.slice(0, 24);
             const avatarValue = typeof o.avatar === 'string' ? o.avatar : '';
-            const avatar = /^data:image\//i.test(avatarValue) || /^https:\/\/q[0-9]?\.qlogo\.cn\//i.test(avatarValue)
+            const avatar = /^data:image\//i.test(avatarValue) || /^https?:\/\//i.test(avatarValue)
                 ? avatarValue
                 : '';
-            let qq = o.qq == null ? '' : String(o.qq).replace(/\D/g, '');
-            if (qq.length > 12) qq = qq.slice(0, 12);
-            if (!/^\d{5,12}$/.test(qq)) qq = '';
             return {
                 enabled: o.enabled !== false,
                 name: name,
                 avatar: avatar,
-                qq: qq,
             };
         }
 
@@ -2864,26 +3102,6 @@
                 }
                 .dsr-acct-name-input:focus { border-color: var(--dsw-alias-brand-primary, #4d6bfe); }
                 .dsr-acct-btn.is-busy { opacity: .55; pointer-events: none; }
-                .dsr-acct-qq {
-                    height: 28px;
-                    padding: 0 10px;
-                    box-sizing: border-box;
-                    border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.16));
-                    border-radius: 8px;
-                    background: transparent;
-                    color: var(--dsw-alias-label-secondary, #a8a8a8);
-                    font: inherit;
-                    font-size: 12px;
-                    line-height: 1;
-                    white-space: nowrap;
-                    cursor: pointer;
-                    transition: color .15s ease, border-color .15s ease;
-                }
-                .dsr-acct-qq:hover {
-                    color: var(--dsw-alias-label-primary, #fff);
-                    border-color: var(--dsw-alias-border-l3, rgba(255,255,255,.24));
-                }
-                .dsr-acct-qq.is-busy { opacity: .55; pointer-events: none; }
                 @media (max-width: 560px) {
                     .dsr-acct-value { max-width: 150px; }
                     .dsr-acct-name-input { width: 140px; }
@@ -3056,7 +3274,6 @@
             const avatarText = rowsEl.querySelector('[data-role="avatar-text"]');
             const removeBtn = rowsEl.querySelector('[data-role="avatar-remove"]');
             const avatarBtn = rowsEl.querySelector('[data-role="avatar-btn"]');
-            const qqBtn = rowsEl.querySelector('[data-role="qq-avatar"]');
 
             if (preview) {
                 if (profile.avatar) {
@@ -3077,11 +3294,6 @@
             }
             if (avatarBtn) avatarBtn.classList.toggle('is-busy', avatarBusy);
             if (removeBtn) removeBtn.style.display = profile.avatar && !avatarBusy ? '' : 'none';
-            if (qqBtn) {
-                const nextQq = qqBusy ? '获取中…' : 'QQ头像';
-                if (qqBtn.textContent !== nextQq) qqBtn.textContent = nextQq;
-                qqBtn.classList.toggle('is-busy', qqBusy);
-            }
 
             if (!nameEditing) {
                 const nameText = rowsEl.querySelector('[data-role="name-text"]');
@@ -3103,7 +3315,6 @@
                 <div class="dsr-acct-row">
                     <span class="dsr-acct-label">头像</span>
                     <div class="dsr-acct-right">
-                        <button type="button" class="dsr-acct-qq" data-role="qq-avatar" title="点击获取QQ头像；右键修改QQ号">QQ头像</button>
                         <button type="button" class="dsr-acct-btn" data-role="avatar-btn" title="仅在本机浏览器显示，不会上传或修改账号资料">
                             <span class="dsr-acct-avatar-preview" data-role="avatar-preview"><span data-role="avatar-letter">Q</span></span>
                             <span class="dsr-acct-value" data-role="avatar-text">选择头像</span>
@@ -3125,18 +3336,8 @@
 
             const fileInput = rows.querySelector('[data-role="avatar-file"]');
             const avatarBtn = rows.querySelector('[data-role="avatar-btn"]');
-            const qqBtn = rows.querySelector('[data-role="qq-avatar"]');
-            qqBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                startQqAvatar(false);
-            });
-            qqBtn.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                startQqAvatar(true);
-            });
             avatarBtn.addEventListener('click', () => {
-                if (avatarBusy || qqBusy) return;
+                if (avatarBusy) return;
                 fileInput.click();
             });
             fileInput.addEventListener('change', () => {
@@ -3228,7 +3429,7 @@
         }
 
         function handleAvatarFile(file) {
-            if (!file || avatarBusy || qqBusy) return;
+            if (!file || avatarBusy) return;
             if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
                 notify('仅支持 JPG / PNG / WebP / GIF');
                 return;
@@ -3255,116 +3456,13 @@
         }
 
         function removeAvatar() {
-            if (avatarBusy || qqBusy) return;
+            if (avatarBusy) return;
             profile = normalizeProfile(Object.assign({}, profile, { avatar: '', enabled: true }));
             const saved = persistProfile();
             restoreAvatars();
             applyProfileToPage();
             renderRows();
             notify(saved ? '已恢复默认头像' : '已恢复默认头像（仅本次会话）');
-        }
-
-        function guessQqFromEmail() {
-            const email = getAccountEmail();
-            const match = /^(\d{5,12})@qq\.com$/i.exec(email || '');
-            return match ? match[1] : '';
-        }
-
-        function startQqAvatar(force) {
-            if (qqBusy || avatarBusy) return;
-            let qq = profile.qq || guessQqFromEmail();
-            if (force || !qq) {
-                const entered = window.prompt('请输入QQ号，用于获取QQ头像（仅保存在本机）', qq || '');
-                if (entered === null) return;
-                qq = String(entered).replace(/\D/g, '');
-                if (!/^\d{5,12}$/.test(qq)) {
-                    notify('QQ号格式不正确（5-12 位数字）');
-                    return;
-                }
-                profile = normalizeProfile(Object.assign({}, profile, { qq: qq, enabled: true }));
-                persistProfile();
-                renderRows();
-            }
-            fetchQqAvatar(qq);
-        }
-
-        function fetchQqAvatar(qq) {
-            if (!/^\d{5,12}$/.test(qq || '') || qqBusy) return;
-            qqBusy = true;
-            renderRows();
-            const request = typeof GM_xmlhttpRequest === 'function'
-                ? fetchQqViaGM(qq)
-                : fetchQqRemote(qq);
-            request.then((src) => {
-                profile = normalizeProfile(Object.assign({}, profile, { qq: qq, avatar: src, enabled: true }));
-                const saved = persistProfile();
-                restoreAvatars();
-                applyProfileToPage();
-                qqBusy = false;
-                renderRows();
-                notify(saved ? 'QQ头像已更新（仅本机）' : 'QQ头像仅本次会话生效');
-            }).catch(() => {
-                qqBusy = false;
-                renderRows();
-                notify(typeof GM_xmlhttpRequest === 'function'
-                    ? 'QQ头像获取失败，请检查QQ号或网络'
-                    : 'QQ头像加载失败：需要允许跨域请求（GM_xmlhttpRequest）');
-            });
-        }
-
-        function fetchQqViaGM(qq) {
-            return new Promise((resolve, reject) => {
-                const urls = [
-                    'https://q1.qlogo.cn/g?b=qq&nk=' + encodeURIComponent(qq) + '&s=640',
-                    'https://q.qlogo.cn/headimg_dl?dst_uin=' + encodeURIComponent(qq) + '&spec=640',
-                ];
-                const tryAt = (index) => {
-                    if (index >= urls.length) {
-                        reject(new Error('qq avatar fetch failed'));
-                        return;
-                    }
-                    try {
-                        GM_xmlhttpRequest({
-                            method: 'GET',
-                            url: urls[index],
-                            responseType: 'arraybuffer',
-                            timeout: 15000,
-                            onload: (res) => {
-                                if (!res || res.status < 200 || res.status >= 300 || !res.response) {
-                                    tryAt(index + 1);
-                                    return;
-                                }
-                                const headers = res.responseHeaders || '';
-                                const match = /content-type:\s*([^\r\n;]+)/i.exec(headers);
-                                let type = match ? match[1].trim() : 'image/jpeg';
-                                if (!/^image\//i.test(type)) type = 'image/jpeg';
-                                try {
-                                    const blob = new Blob([res.response], { type: type });
-                                    const file = new File([blob], 'qq-avatar', { type: type });
-                                    imageToAvatar(file).then(resolve).catch(() => tryAt(index + 1));
-                                } catch (e) {
-                                    tryAt(index + 1);
-                                }
-                            },
-                            onerror: () => tryAt(index + 1),
-                            ontimeout: () => tryAt(index + 1),
-                        });
-                    } catch (e) {
-                        tryAt(index + 1);
-                    }
-                };
-                tryAt(0);
-            });
-        }
-
-        function fetchQqRemote(qq) {
-            return new Promise((resolve, reject) => {
-                const url = 'https://q1.qlogo.cn/g?b=qq&nk=' + encodeURIComponent(qq) + '&s=640';
-                const img = new Image();
-                img.onload = () => resolve(url);
-                img.onerror = () => reject(new Error('qq avatar load failed'));
-                img.src = url;
-            });
         }
 
         function commitName(value) {
