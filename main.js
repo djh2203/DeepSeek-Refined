@@ -2,7 +2,7 @@
 // @name         DeepSeek-Refined
 // @namespace    https://github.com/djh2203/DeepSeek-Refined
 // @version      2.2
-// @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关；其下方的「输入框透明」开关（默认开启）可单独让聊天输入框背景变透明（保留原边框），不依赖背景图。
+// @description  一个 Tampermonkey 用户脚本，为网页版 DeepSeek Chat (chat.deepseek.com) 注入 Obsidian Border 主题风格的 Markdown 美化样式。通过覆盖 DeepSeek 的 CSS 变量系统，实现深色/浅色模式的全面配色定制。支持粗体、斜体、行内代码、数学公式的颜色自定义；各级标题左侧添加彩色圆角竖条装饰；引用块使用 Border 标志性的点阵图案背景。同时调整消息宽度为 75% 以获得更好的阅读体验。安装后自动跟随系统深浅色模式切换，无需手动配置。配色灵感来源于 Obsidian Border 主题。额外提供文字替换功能：点击右上角 ✎ 按钮可为页面文字配置替换规则，支持一个词对应多个替换词（随机生效）。AI 回复中的中英文括号（()、（）、[]、【】）连同括号内文字统一显示为 #9C9C9C 灰色，代码块与公式区域不受影响；该效果在主题面板底部提供「括号灰色」开关，可与其他主题自由组合开关；其下方的「输入框透明」开关（默认关闭）可单独让聊天输入框背景变透明（保留原边框），不依赖背景图。
 // @author       djh2203
 // @match        https://chat.deepseek.com/*
 // @icon         https://www.deepseek.com/favicon.ico
@@ -741,8 +741,6 @@
 
     // 由括号着色模块在初始化时注入，用于切换开关后立即重算
     let refreshBrackets = null;
-    // 由背景图模块注入：切换「输入框透明」时重算背景图那份 CSS
-    let refreshBgCss = null;
 
     function getThemeName() {
         try {
@@ -777,10 +775,10 @@
     function isInputTransparent() {
         try {
             const saved = localStorage.getItem(INPUT_TRANSPARENT_KEY);
-            if (saved === null) return true;
+            if (saved === null) return false;
             return saved === '1';
         } catch (e) {
-            return true;
+            return false;
         }
     }
 
@@ -993,8 +991,6 @@
         applyInputTransparent(enabled);
         const opt = document.querySelector('.dsr-input-option');
         if (opt) opt.classList.toggle('active', enabled);
-        // 背景图模块那份 CSS 里也有一条随开关走的规则，必须一起重算
-        if (typeof refreshBgCss === 'function') refreshBgCss();
     }
 
     function createThemePicker() {
@@ -1075,7 +1071,7 @@
     const style = document.createElement('style');
     style.textContent = buildCSS(THEMES[getThemeName()]);
     document.head.appendChild(style);
-    // 读出「输入框透明」开关的保存值（默认开启），先给输入框打上标记
+    // 读出「输入框透明」开关的保存值（默认关闭），打开时给输入框打上标记
     applyInputTransparent(isInputTransparent());
     // 输入区是 React 渲染的，节点被换掉后需要重新标记；防抖 400ms，不跟着每一次 DOM 变动跑
     let inputBoxObserver = null;
@@ -2241,15 +2237,7 @@
             .dc04ec1d .ds-scroll-area__gutters {
                 --dsw-specific-sidebar-fill: transparent !important;
             }
-            /* 聊天输入框是否透明交给「输入框透明」开关决定：
-               之前这里写死成透明，只要设了背景图，开关就永远没有效果 */
-            ${isInputTransparent() ? `
-            ._77cefa5 {
-                background: transparent !important;
-                background-color: transparent !important;
-                -webkit-backdrop-filter: none;
-                backdrop-filter: none;
-            }` : ''}
+            /* 聊天输入框是否透明由 buildCSS 里的 body.dsr-input-transparent 规则控制 */
             /* 开启新对话按钮透明，保留胶囊轮廓/高光 */
             ._5a8ac7a {
                 background: transparent !important;
@@ -2338,8 +2326,6 @@
         }
 
         function rebuild() { bgStyle.textContent = buildBgCSS(); }
-        // 供「输入框透明」开关调用：背景图那份 CSS 里有一段随开关变化的规则
-        refreshBgCss = rebuild;
 
         // 拖滑块会连续触发，合并成一次刷新；带兜底定时器防 rAF 被后台节流
         let rebuildPending = false;
